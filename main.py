@@ -1,0 +1,1 @@
+print("VERITAS environment is working!")
