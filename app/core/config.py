@@ -13,8 +13,8 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     TAVILY_API_KEY: str = ""
 
-    LLM_PROVIDER: Literal["gemini", "openai"] = "gemini"
-    LLM_MODEL: str = "gemini-3.6-flash"
+    LLM_PROVIDER: Literal["gemini", "openai", "groq"] = "groq"
+    LLM_MODEL: str = "openai/gpt-oss-20b"
 
     EMBEDDING_PROVIDER: Literal["gemini", "openai"] = "gemini"
     EMBEDDING_MODEL: str = "gemini-embedding-001"

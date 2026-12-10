@@ -1,6 +1,7 @@
 
 import streamlit as st
 import requests
+from urllib.parse import urlsplit, urlunsplit
 
 API_URL = "http://127.0.0.1:8000"
 
@@ -89,8 +90,76 @@ def api_patch(endpoint, timeout=15, **kwargs):
 
 
 # --------------------------------------------------
-# EVIDENCE DISPLAY
+# EVIDENCE HELPERS
 # --------------------------------------------------
+
+def evidence_key(item):
+    """Create a stable key for identifying duplicate evidence."""
+
+    url = item.get("url")
+
+    if url:
+        try:
+            parsed = urlsplit(url.strip())
+            normalized_url = urlunsplit((
+                parsed.scheme.casefold(),
+                parsed.netloc.casefold(),
+                parsed.path.rstrip("/"),
+                parsed.query,
+                "",
+            ))
+
+            if normalized_url:
+                return ("url", normalized_url)
+        except Exception:
+            pass
+
+    content = " ".join(
+        str(item.get("content") or "").casefold().split()
+    )
+
+    if content:
+        return ("content", content)
+
+    title = " ".join(
+        str(item.get("title") or "").casefold().split()
+    )
+
+    if title:
+        return ("title", title)
+
+    return None
+
+
+def collect_unique_evidence(assessments, subqueries):
+    """Collect evidence from all result sections without duplicates."""
+
+    unique = []
+    seen = set()
+
+    def add(items):
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+
+            key = evidence_key(item)
+
+            if key is None or key in seen:
+                continue
+
+            seen.add(key)
+            unique.append(item)
+
+    # Assessment evidence is collected first.
+    for assessment in assessments:
+        add(assessment.get("evidence", []))
+
+    # Retrieval evidence is added only if it is not already present.
+    for subquery in subqueries:
+        add(subquery.get("evidence", []))
+
+    return unique
+
 
 def show_evidence(evidence, index):
     title = evidence.get("title") or "Untitled source"
@@ -130,6 +199,12 @@ def show_query_result(data):
     decision = result.get("decision", "unknown")
     verification = result.get("verification") or {}
     assessments = verification.get("assessments") or []
+    subqueries = result.get("subqueries") or []
+
+    all_evidence = collect_unique_evidence(
+        assessments,
+        subqueries,
+    )
 
     st.divider()
     st.subheader("VERITAS Result")
@@ -137,7 +212,9 @@ def show_query_result(data):
     if decision == "answer":
         st.success("Evidence verification passed")
     elif decision == "answer_with_gaps":
-        st.warning("Partial answer: some aspects remain unverified.")
+        st.warning(
+            "Partial answer: some aspects remain unverified."
+        )
     elif decision == "abstain":
         st.error(
             "VERITAS could not verify a sufficiently supported answer."
@@ -157,20 +234,16 @@ def show_query_result(data):
     if answer and answer_status == "verified":
         st.success("Verified answer")
         st.markdown(
-            '<div class="veritas-answer">',
+            f'<div class="veritas-answer">{answer}</div>',
             unsafe_allow_html=True,
         )
-        st.write(answer)
-        st.markdown("</div>", unsafe_allow_html=True)
 
     elif answer and answer_status == "partially_verified":
         st.warning("Partially verified answer")
         st.markdown(
-            '<div class="veritas-answer">',
+            f'<div class="veritas-answer">{answer}</div>',
             unsafe_allow_html=True,
         )
-        st.write(answer)
-        st.markdown("</div>", unsafe_allow_html=True)
 
     else:
         st.error(
@@ -179,6 +252,7 @@ def show_query_result(data):
         )
 
     verified_claims = result.get("verified_claims") or []
+
     if verified_claims:
         st.caption(
             f"{len(verified_claims)} verified claim(s) included."
@@ -213,10 +287,13 @@ def show_query_result(data):
         f"{max(confidence_values):.0%}"
         if confidence_values else "N/A",
     )
+
+    # Count the actual unique evidence displayed below.
     col2.metric(
-        "Evidence retrieved",
-        result.get("total_evidence", 0),
+        "Unique Evidence Retrieved",
+        len(all_evidence),
     )
+
     col3.metric(
         "Retries used",
         result.get("retries_used", 0),
@@ -226,12 +303,17 @@ def show_query_result(data):
     if message:
         st.caption(message)
 
+    # --------------------------------------------------
+    # VERIFICATION DETAILS
+    # --------------------------------------------------
+
     st.divider()
     st.subheader("Verification Details")
 
     if assessments:
         for number, assessment in enumerate(assessments, start=1):
             with st.expander(f"Assessment {number}"):
+
                 st.write(
                     "Subquery:",
                     assessment.get("query", "N/A"),
@@ -252,6 +334,7 @@ def show_query_result(data):
                     st.write(assessment["reasoning"])
 
                 claims = assessment.get("supported_claims") or []
+
                 if claims:
                     st.markdown("**Supported claims**")
                     for claim in claims:
@@ -260,18 +343,21 @@ def show_query_result(data):
                 unsupported = (
                     assessment.get("unsupported_aspects") or []
                 )
+
                 if unsupported:
                     st.markdown("**Unresolved aspects**")
                     for aspect in unsupported:
                         st.markdown(f"- {aspect}")
 
                 evidence_ids = assessment.get(
-                    "supporting_evidence_ids", []
+                    "supporting_evidence_ids",
+                    [],
                 )
+
                 if evidence_ids:
                     st.caption(
                         "Supporting evidence IDs: "
-                        + ", ".join(evidence_ids)
+                        + ", ".join(map(str, evidence_ids))
                     )
 
     else:
@@ -279,32 +365,14 @@ def show_query_result(data):
             "No detailed verification assessments were returned."
         )
 
+    # --------------------------------------------------
+    # RETRIEVAL PLAN
+    # --------------------------------------------------
+
     st.divider()
-    st.subheader("Evidence")
+    st.subheader("Retrieval Plan")
 
-    all_evidence = []
-    seen = set()
-
-    def add_evidence(items):
-        for item in items or []:
-            evidence_id = (
-                item.get("evidence_id") or item.get("id")
-            )
-
-            key = evidence_id or (
-                item.get("url"),
-                item.get("title"),
-                item.get("content"),
-            )
-
-            if key not in seen:
-                seen.add(key)
-                all_evidence.append(item)
-
-    for assessment in assessments:
-        add_evidence(assessment.get("evidence", []))
-
-    for subquery in result.get("subqueries", []) or []:
+    for subquery in subqueries:
         with st.expander(
             f"Retrieval plan: {subquery.get('query', 'Unknown query')}"
         ):
@@ -312,16 +380,33 @@ def show_query_result(data):
                 "Freshness sensitive:",
                 subquery.get("freshness_sensitive", False),
             )
+
             st.write(
                 "Sources requested:",
                 ", ".join(subquery.get("sources_requested", [])),
             )
+
             st.write(
                 "Source status:",
                 subquery.get("source_status", {}),
             )
 
-        add_evidence(subquery.get("evidence", []))
+            st.write(
+                "Evidence for this subquery:",
+                subquery.get("evidence_count", 0),
+            )
+
+    # --------------------------------------------------
+    # UNIQUE EVIDENCE
+    # --------------------------------------------------
+
+    st.divider()
+    st.subheader("Evidence")
+
+    st.caption(
+        f"Showing {len(all_evidence)} unique evidence source(s). "
+        "Duplicate URLs and content are displayed only once."
+    )
 
     if all_evidence:
         for index, evidence in enumerate(all_evidence, start=1):
@@ -490,6 +575,7 @@ try:
             "Active Memories",
             memory_data.get("active_count", 0),
         )
+
         col2.metric(
             "Total Memories",
             memory_data.get("total_count", 0),
@@ -591,6 +677,7 @@ try:
                     f"{item['query'][:70]}"
                 ):
                     st.write("Query:", item["query"])
+
                     st.write(
                         "Decision:",
                         item.get("decision") or "N/A",
@@ -663,6 +750,7 @@ if st.button("Check Now", use_container_width=True):
                     "Sources Checked",
                     data.get("sources_checked", 0),
                 )
+
                 col2.metric(
                     "Verified Changes",
                     data.get("verified_changes", 0),
@@ -925,6 +1013,7 @@ try:
             "Total Notifications",
             len(notifications),
         )
+
         col2.metric(
             "Unread Notifications",
             unread_count,
@@ -954,13 +1043,11 @@ try:
                         f"{notification.get('detected_at', 'N/A')}"
                     )
 
-                    # Verification status
                     if notification.get("verified"):
                         st.success("VERIFIED CHANGE")
                     else:
                         st.warning("NOT VERIFIED")
 
-                    # Verification confidence
                     confidence = notification.get("confidence")
 
                     if confidence is not None:
@@ -975,7 +1062,6 @@ try:
 
                     st.divider()
 
-                    # Change summary
                     st.markdown("### What changed?")
 
                     st.write(
@@ -983,7 +1069,6 @@ try:
                         or "No summary available."
                     )
 
-                    # Previous and updated facts
                     previous_facts = (
                         notification.get("previous_facts") or []
                     )
@@ -1028,7 +1113,6 @@ try:
                                 or "No updated fact stored."
                             )
 
-                    # Source URL
                     source_url = (
                         notification.get("source_url")
                         or notification.get("url")
@@ -1039,7 +1123,6 @@ try:
                             f"[Open monitored source]({source_url})"
                         )
 
-                    # Full content
                     with st.expander(
                         "View complete previous content"
                     ):
@@ -1056,7 +1139,6 @@ try:
                             or "No updated content stored."
                         )
 
-                    # Mark as read
                     if (
                         not is_read
                         and notification_id is not None
