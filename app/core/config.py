@@ -11,16 +11,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 class Settings(BaseSettings):
     # API credentials
-    OPENAI_API_KEY: str = ""
+    GOOGLE_API_KEY: str = ""
     TAVILY_API_KEY: str = ""
 
-    # AI providers and models
-    LLM_PROVIDER: str = "openai"
-    LLM_MODEL: str = "gpt-4o-mini"
+    # LLM configuration
+    LLM_PROVIDER: Literal["gemini", "openai"] = "gemini"
+    LLM_MODEL: str = "gemini-3.8-flash"
 
-    EMBEDDING_PROVIDER: str = "openai"
-    EMBEDDING_MODEL: str = "text-embedding-3-small"
-    EMBEDDING_DIMENSIONS: int = 1536
+    # Embedding configuration
+    EMBEDDING_PROVIDER: Literal["gemini", "openai"] = "gemini"
+    EMBEDDING_MODEL: str = "gemini-embedding-001"
+    EMBEDDING_DIMENSIONS: int = Field(default=768, ge=128, le=3072)
 
     # Retrieval and storage backends
     VECTOR_BACKEND: Literal["faiss", "numpy"] = "numpy"

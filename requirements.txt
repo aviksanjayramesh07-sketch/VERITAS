@@ -17,3 +17,4 @@ beautifulsoup4
 httpx
 pytest
 pydantic-settings
+google-genai
