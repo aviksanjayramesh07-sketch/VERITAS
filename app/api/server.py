@@ -1,6 +1,7 @@
 
 import logging
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 from typing import Any
@@ -13,17 +14,48 @@ from app.core.config import settings
 
 logger = logging.getLogger("veritas.api")
 
+MAX_UPLOAD_SIZE = 10 * 1024 * 1024
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt"}
+
+
+# =========================
+# APPLICATION LIFECYCLE
+# =========================
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        from app.monitoring.monitor_service import start_monitoring
+
+        start_monitoring()
+        logger.info("VERITAS proactive monitoring initialized.")
+
+    except Exception:
+        logger.exception(
+            "Proactive monitoring could not be initialized."
+        )
+
+    yield
+
+    try:
+        from app.monitoring.scheduler import shutdown_scheduler
+
+        shutdown_scheduler()
+        logger.info("VERITAS monitoring scheduler stopped.")
+
+    except Exception:
+        logger.exception("Scheduler shutdown failed.")
+
+
 app = FastAPI(
     title="VERITAS API",
     description=(
         "Agentic Retrieval-Augmented Generation over "
-        "Live Data and Episodic Memory."
+        "Live Data and Episodic Memory with Proactive Change Monitoring."
     ),
-    version="1.0.0",
+    version="1.2.0",
+    lifespan=lifespan,
 )
-
-MAX_UPLOAD_SIZE = 10 * 1024 * 1024
-SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt"}
 
 
 # =========================
@@ -55,6 +87,21 @@ class MemoryCreateRequest(BaseModel):
         return value
 
 
+class MonitorSourceRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    url: str = Field(min_length=1, max_length=2000)
+    baseline_content: str = Field(min_length=1, max_length=50000)
+    check_interval_minutes: int = Field(default=60, ge=5, le=10080)
+
+    @field_validator("title", "url", "baseline_content")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Field cannot be empty.")
+        return value
+
+
 class QueryResponse(BaseModel):
     query: str
     decision: str
@@ -81,7 +128,7 @@ def health_check():
     return HealthResponse(
         status="healthy",
         service="VERITAS",
-        version="1.0.0",
+        version="1.2.0",
     )
 
 
@@ -303,4 +350,200 @@ def get_activity(limit: int = 50):
         raise HTTPException(
             status_code=500,
             detail="Could not retrieve activity history.",
+        ) from error
+
+
+# =========================
+# PROACTIVE CHANGE MONITORING
+# =========================
+
+@app.post("/monitoring/sources", tags=["Proactive Monitoring"])
+def add_monitored_source(request: MonitorSourceRequest):
+    from app.monitoring.change_store import create_source
+
+    try:
+        source_id = create_source(
+            title=request.title,
+            url=request.url,
+            baseline_content=request.baseline_content,
+            check_interval_minutes=request.check_interval_minutes,
+        )
+
+        return {
+            "status": "created",
+            "source_id": source_id,
+            "title": request.title,
+            "check_interval_minutes": request.check_interval_minutes,
+        }
+
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    except Exception as error:
+        logger.exception("Could not create monitored source.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not create monitored source.",
+        ) from error
+
+
+@app.get("/monitoring/sources", tags=["Proactive Monitoring"])
+def get_monitored_sources():
+    from app.monitoring.change_store import list_sources
+
+    try:
+        return {"sources": list_sources()}
+
+    except Exception as error:
+        logger.exception("Could not list monitored sources.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve monitored sources.",
+        ) from error
+
+
+@app.delete(
+    "/monitoring/sources/{source_id}",
+    tags=["Proactive Monitoring"],
+)
+def remove_monitored_source(source_id: int):
+    from app.monitoring.change_store import (
+        get_source,
+        delete_source,
+    )
+
+    try:
+        if not get_source(source_id):
+            raise HTTPException(
+                status_code=404,
+                detail="Monitored source not found.",
+            )
+
+        delete_source(source_id)
+
+        return {
+            "status": "deleted",
+            "source_id": source_id,
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        logger.exception("Could not delete monitored source.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete monitored source.",
+        ) from error
+
+
+@app.get("/monitoring/notifications", tags=["Proactive Monitoring"])
+def get_change_notifications(
+    unread_only: bool = False,
+    limit: int = 50,
+):
+    from app.monitoring.change_store import list_notifications
+
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="Limit must be between 1 and 200.",
+        )
+
+    try:
+        notifications = list_notifications(
+            unread_only=unread_only,
+            limit=limit,
+        )
+
+        return {
+            "notifications": notifications,
+            "count": len(notifications),
+        }
+
+    except Exception as error:
+        logger.exception("Could not retrieve notifications.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve notifications.",
+        ) from error
+
+
+@app.patch(
+    "/monitoring/notifications/{notification_id}/read",
+    tags=["Proactive Monitoring"],
+)
+def mark_change_notification_read(notification_id: int):
+    from app.monitoring.change_store import (
+        list_notifications,
+        mark_notification_read,
+    )
+
+    try:
+        existing = [
+            item
+            for item in list_notifications(limit=200)
+            if item["id"] == notification_id
+        ]
+
+        if not existing:
+            raise HTTPException(
+                status_code=404,
+                detail="Notification not found.",
+            )
+
+        mark_notification_read(notification_id)
+
+        return {
+            "status": "read",
+            "notification_id": notification_id,
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        logger.exception("Could not update notification.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not update notification.",
+        ) from error
+
+
+# =========================
+# MANUAL MONITORING TRIGGER
+# =========================
+
+@app.post(
+    "/monitoring/check-now",
+    tags=["Proactive Monitoring"],
+)
+def check_monitored_sources_now():
+    """
+    Immediately check every active source and verify detected changes.
+    """
+    try:
+        from app.monitoring.monitor_service import monitor_all_sources
+
+        results = monitor_all_sources()
+
+        verified_changes = sum(
+            1
+            for result in results
+            if result.get("status") == "verified_change"
+        )
+
+        return {
+            "status": "completed",
+            "sources_checked": len(results),
+            "verified_changes": verified_changes,
+            "results": results,
+        }
+
+    except Exception as error:
+        logger.exception("Manual monitoring run failed.")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Manual monitoring failed. Check server logs.",
         ) from error
