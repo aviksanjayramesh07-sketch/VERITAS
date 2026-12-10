@@ -15,4 +15,5 @@ pydantic
 python-dotenv
 beautifulsoup4
 httpx
-pytestpydantic-settings
+pytest
+pydantic-settings
