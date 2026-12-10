@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # LLM configuration
     LLM_PROVIDER: Literal["gemini", "openai"] = "gemini"
-    LLM_MODEL: str = "gemini-3.5-flash-lite"
+    LLM_MODEL: str = "gemini-3.6-flash"
 
     # Embedding configuration
     EMBEDDING_PROVIDER: Literal["gemini", "openai"] = "gemini"
@@ -43,9 +43,7 @@ class Settings(BaseSettings):
     MAX_RETRIES: int = Field(default=2, ge=0, le=5)
 
     # Monitoring
-    MONITORING_INTERVAL_MINUTES: int = Field(
-        default=60, ge=1, le=10080
-    )
+    MONITORING_INTERVAL_MINUTES: int = Field(default=60, ge=1, le=10080)
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -21,9 +21,11 @@ class VeritasGraph:
     """
     LangGraph orchestration layer for VERITAS.
 
-    The existing RetryController handles planning, retrieval,
-    evidence verification, and bounded query reformulation.
-    LangGraph coordinates the execution workflow.
+    Workflow:
+    Query preparation
+        -> Retrieval and verification
+        -> Evidence-based answer synthesis
+        -> Finalization
     """
 
     def __init__(self, retry_controller=None):
@@ -49,16 +51,95 @@ class VeritasGraph:
         }
 
     def _execute_agent(self, state: VeritasState) -> VeritasState:
-        """Execute the existing retrieval and verification pipeline."""
+        """Execute retrieval and evidence verification."""
 
         query = state["normalized_query"]
-
         result = self.retry_controller.run(query)
 
         return {
             "result": result,
             "decision": result["decision"],
             "status": "execution_completed",
+        }
+
+    def _synthesize_answer(self, state: VeritasState) -> VeritasState:
+        """
+        Synthesize answers using only claims from sufficient assessments.
+
+        Partial answers explicitly identify unresolved aspects.
+        """
+
+        result = state["result"]
+        verification = result.get("verification", {})
+        decision = result.get("decision", "abstain")
+
+        assessments = verification.get("assessments", [])
+
+        supported_claims = []
+        unresolved_aspects = []
+        seen_claims = set()
+        seen_gaps = set()
+
+        for assessment in assessments:
+            is_sufficient = assessment.get("sufficient", False)
+
+            if is_sufficient:
+                for claim in assessment.get("supported_claims", []):
+                    if not isinstance(claim, str) or not claim.strip():
+                        continue
+
+                    cleaned_claim = claim.strip()
+                    normalized = cleaned_claim.casefold()
+
+                    if normalized not in seen_claims:
+                        supported_claims.append(cleaned_claim)
+                        seen_claims.add(normalized)
+
+            else:
+                query = assessment.get("query", "Unspecified subquery")
+
+                for aspect in assessment.get("unsupported_aspects", []):
+                    if not isinstance(aspect, str) or not aspect.strip():
+                        continue
+
+                    cleaned_aspect = aspect.strip()
+                    normalized = cleaned_aspect.casefold()
+
+                    if normalized not in seen_gaps:
+                        unresolved_aspects.append({
+                            "query": query,
+                            "aspect": cleaned_aspect,
+                        })
+                        seen_gaps.add(normalized)
+
+        if decision == "answer" and supported_claims:
+            answer = " ".join(supported_claims)
+            answer_status = "verified"
+
+        elif decision == "answer_with_gaps" and supported_claims:
+            answer = (
+                "Partially verified answer: "
+                + " ".join(supported_claims)
+            )
+            answer_status = "partially_verified"
+
+        else:
+            answer = (
+                "VERITAS could not establish an answer using "
+                "sufficiently verified evidence."
+            )
+            answer_status = "insufficient_evidence"
+            supported_claims = []
+
+        result["answer"] = answer
+        result["answer_status"] = answer_status
+        result["verified_claims"] = supported_claims
+        result["verified_claim_count"] = len(supported_claims)
+        result["unresolved_aspects"] = unresolved_aspects
+
+        return {
+            "result": result,
+            "status": "answer_synthesized",
         }
 
     def _finalize(self, state: VeritasState) -> VeritasState:
@@ -78,11 +159,13 @@ class VeritasGraph:
 
         workflow.add_node("prepare_query", self._prepare_query)
         workflow.add_node("execute_agent", self._execute_agent)
+        workflow.add_node("synthesize_answer", self._synthesize_answer)
         workflow.add_node("finalize", self._finalize)
 
         workflow.add_edge(START, "prepare_query")
         workflow.add_edge("prepare_query", "execute_agent")
-        workflow.add_edge("execute_agent", "finalize")
+        workflow.add_edge("execute_agent", "synthesize_answer")
+        workflow.add_edge("synthesize_answer", "finalize")
         workflow.add_edge("finalize", END)
 
         return workflow.compile()
