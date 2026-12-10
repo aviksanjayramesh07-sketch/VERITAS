@@ -12,7 +12,8 @@ class WebSearch:
     def __init__(self, api_key: str | None = None, client=None):
         self.client = client
 
-        key = api_key or settings.TAVILY_API_KEY
+        # Use the environment key only when api_key is not explicitly provided.
+        key = settings.TAVILY_API_KEY if api_key is None else api_key
 
         if self.client is None and key:
             self.client = TavilyClient(api_key=key)
@@ -60,4 +61,5 @@ class WebSearch:
         return response
 
 
-web_search = WebSearch
+# Default application instance
+web_search = WebSearch()

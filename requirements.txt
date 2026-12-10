@@ -18,3 +18,6 @@ httpx
 pytest
 pydantic-settings
 google-genai
+pypdf
+python-docx
+python-multipart

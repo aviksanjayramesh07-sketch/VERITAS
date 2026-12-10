@@ -33,10 +33,7 @@ def test_successful_search():
     fake_client = FakeTavilyClient()
     search = WebSearch(client=fake_client)
 
-    result = search.search(
-        "Python programming",
-        max_results=3,
-    )
+    result = search.search("Python programming", max_results=3)
 
     assert len(result["results"]) == 1
     assert result["results"][0]["title"] == "Python Documentation"
