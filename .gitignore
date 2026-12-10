@@ -1,3 +1,28 @@
+
+# Python environment
 .venv/
 __pycache__/
+*.py[cod]
+
+# Environment variables and secrets
 .env
+.env.*
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Vector databases and indexes
+data/chroma/
+data/faiss.index
+
+# Local caches and generated files
+.cache/
+.pytest_cache/
+*.log
+
+# Private source documents and runtime data
+data/documents/
+data/uploads/
+data/runtime/
