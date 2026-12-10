@@ -1,6 +1,6 @@
 
 import json
-from typing import Literal
+import time
 
 from pydantic import BaseModel, Field
 from google import genai
@@ -15,38 +15,31 @@ class SubqueryAssessment(BaseModel):
     sufficient: bool = Field(
         description="Whether the evidence adequately supports answering this subquery."
     )
-
     confidence: float = Field(
         ge=0.0,
         le=1.0,
         description="Confidence in the evidence assessment, from 0 to 1."
     )
-
     supported_claims: list[str] = Field(
         description="Claims directly supported by the supplied evidence."
     )
-
     unsupported_aspects: list[str] = Field(
         description="Important aspects that the evidence does not establish."
     )
-
     supporting_evidence_ids: list[str] = Field(
         description="IDs of supplied evidence passages that support the claims."
     )
-
     reasoning: str = Field(
         description="Brief explanation of the evidence assessment."
     )
 
 
-class VerificationResponse(BaseModel):
-    """Structured Gemini response for evidence verification."""
-
-    assessments: list[SubqueryAssessment]
-
-
 class EvidenceVerifier:
     """Evaluate evidence sufficiency separately for each subquery."""
+
+    MAX_ATTEMPTS = 3
+    RETRY_DELAYS = (1, 2)
+    TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 
     def __init__(self, client=None, model=None, threshold=None):
         self.client = client
@@ -67,7 +60,43 @@ class EvidenceVerifier:
         )
 
         if not 0.0 <= self.threshold <= 1.0:
-            raise ValueError("Verification threshold must be between 0 and 1.")
+            raise ValueError(
+                "Verification threshold must be between 0 and 1."
+            )
+
+    def _generate_with_retry(self, prompt):
+        """Retry Gemini verification after temporary service failures."""
+
+        for attempt in range(self.MAX_ATTEMPTS):
+            try:
+                return self.client.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=SubqueryAssessment,
+                        temperature=0.0,
+                    ),
+                )
+
+            except Exception as error:
+                status_code = getattr(error, "status_code", None)
+
+                if (
+                    status_code not in self.TRANSIENT_STATUS_CODES
+                    or attempt == self.MAX_ATTEMPTS - 1
+                ):
+                    raise
+
+                delay = self.RETRY_DELAYS[attempt]
+
+                print(
+                    f"Gemini verification temporarily unavailable "
+                    f"(HTTP {status_code}). "
+                    f"Retrying in {delay} second(s)..."
+                )
+
+                time.sleep(delay)
 
     def _verify_subquery(self, subquery, evidence):
         if not evidence:
@@ -80,10 +109,11 @@ class EvidenceVerifier:
                     "No evidence was retrieved for this subquery."
                 ],
                 "supporting_evidence_ids": [],
-                "reasoning": "Verification skipped because no evidence was available.",
+                "reasoning": (
+                    "Verification skipped because no evidence was available."
+                ),
             }
 
-        # Assign internal evidence IDs so every citation can be traced.
         prepared_evidence = []
 
         for index, item in enumerate(evidence, start=1):
@@ -126,18 +156,12 @@ STRICT RULES:
 Assess this subquery independently.
 """
 
-        response = self.client.models.generate_content(
-            model=self.model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=SubqueryAssessment,
-                temperature=0.0,
-            ),
-        )
+        response = self._generate_with_retry(prompt)
 
         if not response.text:
-            raise RuntimeError("Gemini returned an empty verification response.")
+            raise RuntimeError(
+                "Gemini returned an empty verification response."
+            )
 
         assessment = SubqueryAssessment.model_validate_json(
             response.text
@@ -147,7 +171,6 @@ Assess this subquery independently.
             item["evidence_id"] for item in prepared_evidence
         }
 
-        # Reject references to evidence that was never supplied.
         invalid_ids = (
             set(assessment.supporting_evidence_ids) - valid_ids
         )
@@ -207,10 +230,8 @@ Assess this subquery independently.
 
         if sufficient_count == total_count:
             decision = "answer"
-
         elif sufficient_count > 0:
             decision = "answer_with_gaps"
-
         else:
             decision = "abstain"
 

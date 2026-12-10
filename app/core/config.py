@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # LLM configuration
     LLM_PROVIDER: Literal["gemini", "openai"] = "gemini"
-    LLM_MODEL: str = "gemini-3.8-flash"
+    LLM_MODEL: str = "gemini-3.5-flash-lite"
 
     # Embedding configuration
     EMBEDDING_PROVIDER: Literal["gemini", "openai"] = "gemini"
