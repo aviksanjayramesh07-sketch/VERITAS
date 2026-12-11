@@ -106,3 +106,18 @@ def groq_call(client, **kwargs):
 def stats():
     with closing(connect()) as c:
         return {'answers':c.execute('SELECT count(*) FROM answers').fetchone()[0], 'stale':c.execute('SELECT count(*) FROM answers WHERE stale=1').fetchone()[0], 'dependencies':c.execute('SELECT count(*) FROM dependencies').fetchone()[0], **dict(c.execute('SELECT kind,count FROM events'))}
+
+
+def recent_answers(limit=50):
+    with closing(connect()) as c:
+        rows = c.execute('SELECT id,query,created,stale FROM answers ORDER BY created DESC LIMIT ?', (max(1,min(200,int(limit))),)).fetchall()
+    return [dict(id=i,query=q,created=t,stale=bool(s)) for i,q,t,s in rows]
+
+
+def answer_detail(ident):
+    with closing(connect()) as c:
+        row = c.execute('SELECT query,payload,created,stale FROM answers WHERE id=?',(ident,)).fetchone()
+        if not row: return None
+        edges = c.execute('SELECT claim,url FROM dependencies WHERE answer_id=? ORDER BY claim,url',(ident,)).fetchall()
+    payload = json.loads(row[1])
+    return dict(id=ident,query=row[0],answer=payload.get('answer'),created=row[2],stale=bool(row[3]),dependencies=[dict(claim=a,url=b) for a,b in edges])

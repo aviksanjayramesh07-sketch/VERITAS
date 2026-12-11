@@ -582,3 +582,16 @@ def research_stats():
 @app.get("/research/status/{ident}")
 def research_status(ident: str):
     return research.status(ident)
+
+
+@app.get('/research/answers')
+def research_answers():
+    return {'answers': research.recent_answers()}
+
+
+@app.get('/research/answers/{ident}')
+def research_answer_detail(ident: str):
+    result = research.answer_detail(ident)
+    if result is None:
+        raise HTTPException(status_code=404, detail='Research answer not found')
+    return result

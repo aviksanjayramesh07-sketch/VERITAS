@@ -441,7 +441,7 @@ with st.sidebar:
         st.rerun()
     if st.session_state.veritas_page == "Ask VERITAS":
         st.checkbox("Follow up on latest research", key="veritas_followup", disabled=not bool(st.session_state.veritas_history))
-    for name in ["Ask VERITAS", "Knowledge Base", "Memory Center", "Activity", "System Health"]:
+    for name in ["Ask VERITAS", "Knowledge Base", "Memory Center", "Activity", "Research Lab", "System Health"]:
         active = st.session_state.veritas_page == name
         if st.button(name, key="nav_" + name, type="primary" if active else "secondary", use_container_width=True):
             st.session_state.veritas_page = name
@@ -1247,6 +1247,14 @@ elif page == "Activity":
     # --------------------------------------------------
     # PROACTIVE INFORMATION MONITORING
     # --------------------------------------------------
+
+
+elif page == "Research Lab":
+    from pathlib import Path
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from app.ui.research_lab import render
+    render(st, api_get, api_post)
 
 
 elif page == "System Health":
