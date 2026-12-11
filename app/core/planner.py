@@ -214,6 +214,8 @@ RULES:
 12. Return valid JSON only. No Markdown fences.
 13. For current officeholders, use current status wording rather than an exact-day event query.
 14. For follow-ups, resolve references from prior questions; retrieve only for the latest question.
+15. Preserve every explicitly requested answer slot, including all who/when/where parts. Never substitute a related fact for a requested slot. For a short compound question about one entity, prefer one query containing all requested slots.
+16. For retry instructions, preserve the missing requested slots; do not replace them with easier related questions.
 
 USER QUESTION:
 {query}

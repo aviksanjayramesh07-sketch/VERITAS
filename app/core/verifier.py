@@ -192,7 +192,8 @@ ROLE AND TITLE MATCHING:
 
 COMPLETENESS:
 
-22. Include all distinct directly supported claims relevant to the query.
+22. Include only claims that directly answer an explicitly requested part of the query. Put the direct answer first. Exclude incidental facts such as location when only founder and year are requested.
+22a. Check each requested answer slot separately. For who and when, require both explicit identity and date. Phrase founding identities as "[entity] was founded by [names]" when supported.
 23. Identify missing aspects when only part of the query is supported.
 24. Set sufficient to true only when evidence adequately answers the question.
 25. Confidence alone does not establish sufficiency.
@@ -273,6 +274,7 @@ Assess this subquery independently.
             assessment.sufficient
             and assessment.confidence >= self.threshold
             and has_valid_support
+            and not assessment.unsupported_aspects
         )
 
         unsupported_aspects = list(assessment.unsupported_aspects)
@@ -280,6 +282,12 @@ Assess this subquery independently.
         supported_claims = assessment.supported_claims
         supporting_ids = assessment.supporting_evidence_ids
         confidence = assessment.confidence
+
+        from app.core.relevance import founding_gaps
+        gaps = founding_gaps(query, supported_claims)
+        if gaps:
+            sufficient = False
+            unsupported_aspects.extend(gaps)
 
         required_date = self._required_relative_date(query)
         # A current role is a continuing state, not a daily measurement.

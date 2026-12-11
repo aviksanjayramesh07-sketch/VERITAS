@@ -203,10 +203,10 @@ def show_query_result(data):
     answer_status = result.get("answer_status")
 
     if answer and answer_status == "verified":
-        st.markdown(answer)
+        st.write(answer)
 
     elif answer and answer_status == "partially_verified":
-        st.markdown(answer)
+        st.write(answer)
 
     else:
         st.error(

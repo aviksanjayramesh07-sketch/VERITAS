@@ -126,6 +126,13 @@ class VeritasGraph:
                         })
                         seen_gaps.add(normalized)
 
+        from app.core.relevance import founding_gaps
+        gaps = founding_gaps(result.get("original_query", ""), supported_claims)
+        if gaps and decision == "answer" and assessments:
+            decision = "answer_with_gaps" if supported_claims else "abstain"
+            result["decision"] = decision
+            unresolved_aspects.extend({"query": result.get("original_query", ""), "aspect": gap} for gap in gaps)
+
         if decision == "answer" and supported_claims:
             answer = format_verified_claims(supported_claims)
             answer_status = "verified"
