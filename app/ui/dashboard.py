@@ -462,6 +462,8 @@ if page == "Ask VERITAS":
     prior_history = st.session_state.veritas_history
     use_context = bool(prior_history and st.session_state.get("veritas_followup"))
     # Native chat input stays at the bottom of the main page.
+    with st.sidebar:
+        reuse_recent = st.checkbox("Reuse recent answer (up to 5 minutes)", value=False, help="Optional cache; turn off for fresh research.")
     query = st.chat_input("Ask VERITAS anything…", max_chars=10000)
     if query and query.strip():
         pending_question = st.empty()
@@ -482,7 +484,7 @@ if page == "Ask VERITAS":
                 if len(effective_query) > 10000:
                     st.warning("Question and context exceed the limit. Shorten the question or disable follow-up mode.")
                     st.stop()
-                response = api_post("/query", json={"query": effective_query})
+                response = api_post("/query", json={"query": effective_query, "reuse_recent": reuse_recent and not use_context})
                 if response.status_code == 200:
                     payload = response.json()
                     payload["_veritas_context_query"] = effective_query
@@ -521,6 +523,17 @@ if page == "Ask VERITAS":
                         st.caption("No matching changes in the latest 200 notifications. This does not guarantee freshness.")
                 except requests.RequestException:
                     st.warning("Could not check source changes.")
+            indexed = result.get("result", {})
+            if indexed.get("cached"):
+                st.info("Reused recent research; no fresh verification was performed.")
+            if indexed.get("research_id"):
+                try:
+                    state = api_get("/research/status/" + indexed["research_id"], timeout=3)
+                    state.raise_for_status()
+                    if state.json().get("stale"):
+                        st.warning("This answer may be outdated. Run fresh research before relying on it.")
+                except requests.RequestException:
+                    st.caption("Research freshness status unavailable.")
             show_query_result(result)
         st.download_button("Export result", json.dumps(result, indent=2, ensure_ascii=False), "veritas-result.json", "application/json")
     else:
@@ -1236,6 +1249,21 @@ elif page == "Activity":
 
 elif page == "System Health":
     st.write("Backend connection:", "Online" if backend_online() else "Unavailable")
+    try:
+        response = api_get("/research/stats", timeout=3)
+        response.raise_for_status()
+        stats = response.json()
+        a,b,c = st.columns(3)
+        a.metric("Groq attempts", stats.get("groq_attempts",0))
+        b.metric("Quota errors", stats.get("groq_429",0))
+        c.metric("Cache hits", stats.get("cache_hits",0))
+        a,b,c = st.columns(3)
+        a.metric("Indexed answers", stats.get("answers",0))
+        b.metric("Potentially stale", stats.get("stale",0))
+        c.metric("Evidence links", stats.get("dependencies",0))
+        st.caption("Local cumulative counts, not provider quota or token usage.")
+    except requests.RequestException:
+        st.warning("Research diagnostics unavailable.")
     st.caption("Connection status only; individual services are not independently tested here.")
 
 if page != "Ask VERITAS":

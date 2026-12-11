@@ -1,3 +1,4 @@
+from app.core.research_store import groq_call
 
 import json
 import time
@@ -71,7 +72,7 @@ class QueryPlanner:
                         contents=prompt,
                     )
 
-                return self.client.chat.completions.create(
+                return groq_call(self.client,
                     model=self.model,
                     messages=[
                         {

@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import settings
+from app.core import research_store as research
 
 
 logger = logging.getLogger("veritas.api")
@@ -64,6 +65,7 @@ app = FastAPI(
 
 class QueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=10000)
+    reuse_recent: bool = False
 
     @field_validator("query")
     @classmethod
@@ -137,7 +139,27 @@ def process_query(request: QueryRequest):
     start_time = time.perf_counter()
 
     try:
-        result = execute_query(request.query)
+        cached = None
+        started_revision = None
+        try:
+            started_revision = research.revision()
+            if request.reuse_recent:
+                cached = research.lookup(request.query)
+        except Exception:
+            logger.exception("Research index unavailable")
+        if cached:
+            ident, result = cached
+            research.event("cache_hits")
+        else:
+            result = execute_query(request.query)
+            ident = None
+            if isinstance(result, dict) and started_revision is not None and result.get("answer"):
+                try:
+                    ident = research.record(request.query, result, started_revision)
+                except Exception:
+                    logger.exception("Could not index research")
+        if isinstance(result, dict) and ident:
+            result = dict(result, research_id=ident, cached=bool(cached))
 
         if not isinstance(result, dict):
             raise RuntimeError("Invalid result returned by VERITAS.")
@@ -232,6 +254,7 @@ async def upload_document(file: UploadFile = File(...)):
         processor = DocumentProcessor()
         result = processor.process_file(stored_path)
 
+        research.invalidate()
         return {
             "message": "Document uploaded and indexed successfully.",
             **result,
@@ -283,10 +306,12 @@ def create_memory(request: MemoryCreateRequest):
     try:
         memory = EpisodicMemory()
 
-        return memory.add_memory(
+        result = memory.add_memory(
             content=request.content,
             metadata=request.metadata,
         )
+        research.invalidate()
+        return result
 
     except Exception as error:
         logger.exception("Memory creation failed.")
@@ -310,6 +335,7 @@ def delete_memory(memory_id: str):
                 detail="Memory not found.",
             )
 
+        research.invalidate()
         return {"status": "deleted", "id": memory_id}
 
     except HTTPException:
@@ -547,3 +573,12 @@ def check_monitored_sources_now():
             status_code=500,
             detail="Manual monitoring failed. Check server logs.",
         ) from error
+
+
+@app.get("/research/stats")
+def research_stats():
+    return research.stats()
+
+@app.get("/research/status/{ident}")
+def research_status(ident: str):
+    return research.status(ident)

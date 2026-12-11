@@ -1,3 +1,4 @@
+from app.core.research_store import groq_call
 
 import json
 import logging
@@ -113,7 +114,7 @@ NEW CONTENT:
 """
 
         try:
-            response = self.client.chat.completions.create(
+            response = groq_call(self.client,
                 model=self.model,
                 messages=[
                     {

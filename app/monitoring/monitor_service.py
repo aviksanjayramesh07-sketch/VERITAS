@@ -55,6 +55,9 @@ def process_source(source_id: int) -> dict[str, Any]:
                 "message": "Change detected but did not pass verification.",
             }
 
+        from app.core import research_store
+        source = change_store.get_source(source_id)
+        research_store.invalidate(source.get("url") if source else None)
         notification_id = change_store.record_notification(
             source_id=source_id,
             old_content=old_content,
