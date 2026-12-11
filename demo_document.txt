@@ -1,0 +1,7 @@
+VERITAS DEMONSTRATION DOCUMENT
+
+Project: Smart Campus Energy System
+Project Code: VER-2026-01
+The system reduces classroom energy consumption by monitoring occupancy.
+The target energy reduction is 25 percent.
+The project coordinator is Rahul Sharma.
