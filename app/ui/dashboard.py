@@ -150,11 +150,9 @@ def collect_unique_evidence(assessments, subqueries):
             seen.add(key)
             unique.append(item)
 
-    # Assessment evidence is collected first.
     for assessment in assessments:
         add(assessment.get("evidence", []))
 
-    # Retrieval evidence is added only if it is not already present.
     for subquery in subqueries:
         add(subquery.get("evidence", []))
 
@@ -288,7 +286,6 @@ def show_query_result(data):
         if confidence_values else "N/A",
     )
 
-    # Count the actual unique evidence displayed below.
     col2.metric(
         "Unique Evidence Retrieved",
         len(all_evidence),
@@ -303,9 +300,7 @@ def show_query_result(data):
     if message:
         st.caption(message)
 
-    # --------------------------------------------------
     # VERIFICATION DETAILS
-    # --------------------------------------------------
 
     st.divider()
     st.subheader("Verification Details")
@@ -365,9 +360,7 @@ def show_query_result(data):
             "No detailed verification assessments were returned."
         )
 
-    # --------------------------------------------------
     # RETRIEVAL PLAN
-    # --------------------------------------------------
 
     st.divider()
     st.subheader("Retrieval Plan")
@@ -396,9 +389,7 @@ def show_query_result(data):
                 subquery.get("evidence_count", 0),
             )
 
-    # --------------------------------------------------
     # UNIQUE EVIDENCE
-    # --------------------------------------------------
 
     st.divider()
     st.subheader("Evidence")
@@ -557,10 +548,15 @@ st.divider()
 
 
 # --------------------------------------------------
-# EPISODIC MEMORY
+# MEMORY CENTER
 # --------------------------------------------------
 
-st.header("Episodic Memory")
+st.header("Memory Center")
+
+st.caption(
+    "Persistent Episodic Memory — Information stored by VERITAS "
+    "and retained across sessions."
+)
 
 try:
     response = api_get("/memories")
@@ -572,19 +568,31 @@ try:
         col1, col2 = st.columns(2)
 
         col1.metric(
-            "Active Memories",
-            memory_data.get("active_count", 0),
-        )
-
-        col2.metric(
             "Total Memories",
             memory_data.get("total_count", 0),
         )
 
-        st.subheader("Add Memory")
+        col2.metric(
+            "Active Memories",
+            memory_data.get("active_count", 0),
+        )
+
+        st.divider()
+
+        st.subheader("Add a Memory")
+
+        st.caption(
+            "Save useful information that VERITAS can retrieve "
+            "when answering future questions."
+        )
 
         with st.form("add_memory"):
-            content = st.text_area("Memory content")
+            content = st.text_area(
+                "Memory content",
+                placeholder="Enter information you want VERITAS to remember...",
+                height=100,
+            )
+
             submitted = st.form_submit_button("Save Memory")
 
             if submitted:
@@ -601,13 +609,12 @@ try:
                     )
 
                     if result.status_code == 200:
-                        st.success(
-                            "Memory operation: "
-                            f"{result.json().get('status')}"
-                        )
+                        st.success("Memory saved successfully.")
                         st.rerun()
                     else:
                         st.error(result.text)
+
+        st.divider()
 
         st.subheader("Saved Memories")
 
@@ -620,7 +627,7 @@ try:
                 f"{memory['created_at'][:10]}"
             ):
                 st.write(memory["content"])
-                st.caption(memory["id"])
+                st.caption(f"Memory ID: {memory['id']}")
 
                 if memory["status"] == "active":
                     if st.button(
