@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     MEMORY_TOP_K: int = Field(default=5, ge=1, le=50)
 
     VERIFICATION_THRESHOLD: float = Field(default=0.75, ge=0.0, le=1.0)
-    MAX_RETRIES: int = Field(default=2, ge=0, le=5)
+    MAX_RETRIES: int = Field(default=1, ge=0, le=5)
     MONITORING_INTERVAL_MINUTES: int = Field(default=60, ge=1, le=10080)
 
     model_config = SettingsConfigDict(

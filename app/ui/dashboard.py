@@ -437,6 +437,8 @@ with st.sidebar:
         st.session_state.pop("veritas_selected", None)
         st.session_state.pop("veritas_show_details", None)
         st.rerun()
+    if st.session_state.veritas_page == "Ask VERITAS":
+        st.checkbox("Follow up on latest research", key="veritas_followup", disabled=not bool(st.session_state.veritas_history))
     for name in ["Ask VERITAS", "Knowledge Base", "Memory Center", "Activity", "System Health"]:
         active = st.session_state.veritas_page == name
         if st.button(name, key="nav_" + name, type="primary" if active else "secondary", use_container_width=True):
@@ -458,11 +460,7 @@ if page != "Ask VERITAS":
 if page == "Ask VERITAS":
     # Explicit opt-in avoids accidentally attaching unrelated research context.
     prior_history = st.session_state.veritas_history
-    use_context = False
-    if prior_history:
-        use_context = st.checkbox("Follow up on latest research", key="veritas_followup")
-        if use_context:
-            st.caption("Context: " + prior_history[-1][0][:180])
+    use_context = bool(prior_history and st.session_state.get("veritas_followup"))
     # Native chat input stays at the bottom of the main page.
     query = st.chat_input("Ask VERITAS anything…", max_chars=10000)
     if query and query.strip():
@@ -474,7 +472,7 @@ if page == "Ask VERITAS":
             try:
                 effective_query = query.strip()
                 if use_context and prior_history:
-                    previous = prior_history[-1][1].get("_veritas_context_query", prior_history[-1][0])
+                    previous = "\n".join(q for q, _ in prior_history[-3:])
                     effective_query = (
                         "Resolve references using the previous research question only; "
                         "retrieve and verify fresh evidence for the follow-up question. "
@@ -492,7 +490,7 @@ if page == "Ask VERITAS":
                     st.session_state.pop("veritas_selected", None)
                     st.session_state.pop("veritas_show_details", None)
                 else:
-                    st.error(f"Query failed ({response.status_code}): {response.text}")
+                    st.error("Groq quota reached. Please wait before retrying." if response.status_code == 429 else f"Query failed ({response.status_code}): {response.text}")
             except requests.RequestException as error:
                 st.error(f"Request failed: {error}")
         pending_question.empty()
@@ -509,6 +507,20 @@ if page == "Ask VERITAS":
             if context_query != question:
                 with st.expander("Research context used"):
                     st.write(context_query)
+            if st.button("Check for source changes", key="check_answer_sources"):
+                try:
+                    response = api_get("/monitoring/notifications?unread_only=false&limit=200")
+                    response.raise_for_status()
+                    answer_data = result.get("result", result)
+                    evidence = collect_unique_evidence(answer_data.get("verification", {}).get("assessments", []), answer_data.get("subqueries", []))
+                    urls = {evidence_key(e) for e in evidence if e.get("url")}
+                    matches = [n for n in response.json().get("notifications", []) if n.get("verified") and n.get("source_url") and evidence_key({"url": n["source_url"]}) in urls]
+                    if matches:
+                        st.warning("A supporting source has a recorded verified change. Recheck this answer before relying on it.")
+                    else:
+                        st.caption("No matching changes in the latest 200 notifications. This does not guarantee freshness.")
+                except requests.RequestException:
+                    st.warning("Could not check source changes.")
             show_query_result(result)
         st.download_button("Export result", json.dumps(result, indent=2, ensure_ascii=False), "veritas-result.json", "application/json")
     else:

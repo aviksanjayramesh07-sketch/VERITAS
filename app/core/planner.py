@@ -33,13 +33,13 @@ class QueryPlanner:
 
     MAX_ATTEMPTS = 3
     RETRY_DELAYS = (1, 2)
-    TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+    TRANSIENT_STATUS_CODES = {500, 502, 503, 504}
 
     def __init__(self):
         if not settings.GROQ_API_KEY:
             raise RuntimeError("GROQ_API_KEY is missing.")
 
-        self.client = Groq(api_key=settings.GROQ_API_KEY)
+        self.client = Groq(api_key=settings.GROQ_API_KEY, max_retries=0, timeout=30.0)
         self.model = settings.LLM_MODEL
 
     @staticmethod
@@ -211,6 +211,8 @@ RULES:
 10. Mark freshness_sensitive when current information is important.
 11. Preserve the exact date supplied in DATE CONTEXT.
 12. Return valid JSON only. No Markdown fences.
+13. For current officeholders, use current status wording rather than an exact-day event query.
+14. For follow-ups, resolve references from prior questions; retrieve only for the latest question.
 
 USER QUESTION:
 {query}

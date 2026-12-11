@@ -185,8 +185,8 @@ def process_query(request: QueryRequest):
         logger.exception("VERITAS query processing failed.")
 
         raise HTTPException(
-            status_code=500,
-            detail="VERITAS processing failed. Check server logs.",
+            status_code=429 if getattr(error, "status_code", None) == 429 else 500,
+            detail="Groq quota reached. Wait before retrying." if getattr(error, "status_code", None) == 429 else "VERITAS processing failed. Check server logs.",
         ) from error
 
 

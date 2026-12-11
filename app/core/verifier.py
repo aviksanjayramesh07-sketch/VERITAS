@@ -26,13 +26,13 @@ class EvidenceVerifier:
 
     MAX_ATTEMPTS = 3
     RETRY_DELAYS = (1, 2)
-    TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+    TRANSIENT_STATUS_CODES = {500, 502, 503, 504}
 
     def __init__(self, client=None, model=None, threshold=None):
         if client is None:
             if not settings.GROQ_API_KEY:
                 raise RuntimeError("GROQ_API_KEY is missing.")
-            client = Groq(api_key=settings.GROQ_API_KEY)
+            client = Groq(api_key=settings.GROQ_API_KEY, max_retries=0, timeout=30.0)
 
         self.client = client
         self.model = model or settings.LLM_MODEL
@@ -174,7 +174,7 @@ TEMPORAL RELEVANCE:
 9. Annual, quarterly, or six-month figures cannot establish a daily value.
 10. Historical figures cannot establish current figures.
 11. A publication date is not automatically the event date.
-12. For a specific date, require evidence explicitly tied to that date.
+12. For a specific date or daily measurement, require evidence explicitly tied to that date. For current officeholders, recent authoritative evidence of continuing tenure may suffice; reject stale, former, conflicting or undated evidence if current status cannot be established.
 13. Never substitute an annual estimate or reporting-period total for a daily figure.
 14. If the exact requested period is not established, set sufficient to false.
 
@@ -281,6 +281,10 @@ Assess this subquery independently.
         confidence = assessment.confidence
 
         required_date = self._required_relative_date(query)
+        # A current role is a continuing state, not a daily measurement.
+        from app.core.efficiency import current_role_query
+        if subquery.get("freshness_sensitive") and current_role_query(query):
+            required_date = None
 
         if required_date is not None:
             date_supported = self._date_is_explicitly_present(

@@ -103,7 +103,7 @@ class VeritasGraph:
                         continue
 
                     cleaned_claim = claim.strip()
-                    normalized = cleaned_claim.casefold()
+                    normalized = re.sub(r"\s+", " ", cleaned_claim).rstrip(".!?").casefold()
 
                     if normalized not in seen_claims:
                         supported_claims.append(cleaned_claim)
