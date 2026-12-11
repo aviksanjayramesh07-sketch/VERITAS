@@ -223,14 +223,16 @@ def show_query_result(data):
 
     if verified_claims and answer_status in ("verified", "partially_verified"):
         with st.expander("Claim evidence — source traceability"):
-            st.caption("Sources are linked at assessment level, not independently verified for each claim.")
+            st.caption("Claim-specific links are model-assessed; older results may use assessment-level links.")
             for claim in verified_claims:
                 st.write(claim)
                 seen = set()
                 for assessment in assessments:
                     if not assessment.get("sufficient") or claim not in assessment.get("supported_claims", []):
                         continue
-                    ids = set(assessment.get("supporting_evidence_ids") or [])
+                    specific = (assessment.get("claim_evidence") or {}).get(claim)
+                    ids = set(specific or assessment.get("supporting_evidence_ids") or [])
+                    st.caption("Claim-specific mapping" if specific else "Assessment-level fallback")
                     for source in assessment.get("evidence") or []:
                         if source.get("evidence_id") not in ids:
                             continue
@@ -474,9 +476,9 @@ if page == "Ask VERITAS":
             try:
                 effective_query = query.strip()
                 if use_context and prior_history:
-                    previous = "\n".join(q for q, _ in prior_history[-3:])
+                    previous = "\n".join(q + "\nPrior answer (context only): " + str((p.get("result") or {}).get("answer", ""))[:600] for q, p in prior_history[-3:])
                     effective_query = (
-                        "Resolve references using the previous research question only; "
+                        "Resolve references using previous questions and answers as context only, never as evidence; "
                         "retrieve and verify fresh evidence for the follow-up question. "
                         "Previous question: " + previous[-3000:] +
                         "\nFollow-up question: " + query.strip()
@@ -539,7 +541,7 @@ if page == "Ask VERITAS":
     else:
         st.markdown('<div class="veritas-welcome"><h1>Knowledge you can trust.</h1><p>Research. Verify. Stay informed.</p></div>', unsafe_allow_html=True)
         st.caption("Try a historical fact, a question about an uploaded document, or a current event.")
-    st.caption("Follow-up mode uses previous questions as context, not as evidence. Every answer is independently verified.")
+    st.caption("Follow-up mode uses previous questions and answers as context, not as evidence. Every answer is independently verified.")
 
 elif page == "Knowledge Base":
 

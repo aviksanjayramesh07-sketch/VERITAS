@@ -20,6 +20,7 @@ class SubqueryAssessment(BaseModel):
     unsupported_aspects: list[str]
     supporting_evidence_ids: list[str]
     reasoning: str
+    claim_evidence: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class EvidenceVerifier:
@@ -158,6 +159,7 @@ Return one JSON object with exactly these fields:
 - unsupported_aspects: array of strings
 - supporting_evidence_ids: array of strings
 - reasoning: string
+- claim_evidence: object mapping each exact supported claim string to its supporting evidence IDs; do not link unrelated passages.
 
 STRICT VERIFICATION RULES:
 
@@ -322,7 +324,10 @@ Assess this subquery independently.
                     f"this question."
                 )
 
+        from app.core.claim_links import validated_links
+        links = validated_links(supported_claims, assessment.claim_evidence, set(supporting_ids))
         return {
+            "claim_evidence": links,
             "query": query,
             "sufficient": sufficient,
             "confidence": confidence,

@@ -9,10 +9,14 @@ from contextlib import closing
 
 DB = Path(__file__).resolve().parents[2] / 'data' / 'research_index.db'
 TTL = 300
+CACHE_VERSION = 3
 
 
 def url_key(url):
-    p = urlsplit(str(url or ''))
+    try:
+        p = urlsplit(str(url or ''))
+    except ValueError:
+        return ''
     return urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path.rstrip('/'), p.query, '')) if p.scheme in ('http', 'https') and p.netloc else ''
 
 
@@ -42,13 +46,15 @@ def record(query, result, started_revision):
         for e in a.get('evidence', []):
             if e.get('evidence_id') in ids and url_key(e.get('url')):
                 for claim in a.get('supported_claims', []):
-                    edges.add((str(claim), url_key(e['url'])))
+                    linked = a.get("claim_evidence", {}).get(claim)
+                    if not linked or e["evidence_id"] in linked:
+                        edges.add((str(claim), url_key(e['url'])))
     ident = uuid4().hex
     with closing(connect()) as c, c:
         c.execute('BEGIN IMMEDIATE')
         changed = c.execute('SELECT value FROM revision WHERE id=1').fetchone()[0] != started_revision
         cacheable = bool(edges and result.get('decision') == 'answer' and not changed)
-        c.execute('INSERT INTO answers VALUES(?,?,?,?,?,?)', (ident,query,json.dumps(result),time.time(),int(changed),int(cacheable)))
+        c.execute('INSERT INTO answers VALUES(?,?,?,?,?,?)', (ident,query,json.dumps(dict(result, _cache_version=CACHE_VERSION)),time.time(),int(changed),int(cacheable)))
         c.executemany('INSERT INTO dependencies VALUES(?,?,?)', [(ident,claim,url) for claim,url in edges])
     return ident
 
@@ -56,7 +62,12 @@ def record(query, result, started_revision):
 def lookup(query):
     with closing(connect()) as c:
         row = c.execute('SELECT id,payload FROM answers WHERE query=? AND stale=0 AND cacheable=1 AND created>=? ORDER BY created DESC LIMIT 1',(query,time.time()-TTL)).fetchone()
-    return (row[0],json.loads(row[1])) if row else None
+    if not row:
+        return None
+    payload = json.loads(row[1])
+    if payload.pop("_cache_version", None) != CACHE_VERSION:
+        return None
+    return row[0], payload
 
 
 def invalidate(url=None):
