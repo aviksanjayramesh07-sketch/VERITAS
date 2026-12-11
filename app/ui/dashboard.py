@@ -1,9 +1,11 @@
 
 import streamlit as st
 import requests
+import os
+import json
 from urllib.parse import urlsplit, urlunsplit
 
-API_URL = "http://127.0.0.1:8000"
+API_URL = os.getenv("VERITAS_API_URL", "http://127.0.0.1:8000").rstrip("/")
 
 st.set_page_config(
     page_title="VERITAS",
@@ -11,52 +13,32 @@ st.set_page_config(
     layout="wide",
 )
 
+# Lightweight, local styling: no external fonts or assets.
 st.markdown("""
 <style>
-.stApp {
-    background: #ffffff;
-    color: #111111;
-}
-h1, h2, h3, h4, p, label, span {
-    color: #111111;
-}
-section[data-testid="stSidebar"] {
-    background: #f5f5f5;
-    border-right: 1px solid #dddddd;
-}
-.stButton > button,
-.stFormSubmitButton > button {
-    background: #111111;
-    color: #ffffff;
-    border: 1px solid #111111;
-    border-radius: 5px;
-}
-.stButton > button:hover,
-.stFormSubmitButton > button:hover {
-    background: #333333;
-    color: #ffffff;
-    border-color: #333333;
-}
-textarea, input {
-    border: 1px solid #cccccc !important;
-}
-div[data-testid="stMetric"] {
-    background: #f7f7f7;
-    border: 1px solid #e5e5e5;
-    padding: 14px;
-    border-radius: 6px;
-}
-.veritas-answer {
-    background: #f8f8f8;
-    border: 1px solid #dddddd;
-    border-left: 4px solid #111111;
-    border-radius: 6px;
-    padding: 20px;
-    margin: 12px 0;
-}
+.stApp {background:#ffffff; color:#202936;}
+.block-container {max-width: 1000px; padding-top: 4.5rem; padding-bottom: 5rem;}
+section[data-testid="stSidebar"] {background:#F4F7FB; border-right:1px solid #E0E7F0;}
+h1,h2,h3 {color:#142D50 !important; letter-spacing:-0.025em;}
+a {color:#2563EB !important;}
+div[data-testid="stMetric"] {border:1px solid #E0E7F0; border-radius:12px; padding:10px 14px; background:#F8FAFD;}
+div[data-testid="stMetricValue"] {color:#142D50; font-size:1.65rem;}
+.stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {border-radius:9px; font-weight:600; border-color:#DCE5F0;}
+button[kind="primary"] {background:#142D50 !important; color:white !important; border-color:#142D50 !important;}
+button[kind="primary"] p {color:white !important;}
+[data-testid="stChatInput"] button {color:#142D50 !important;}
+[data-testid="stChatMessage"] {padding:0.6rem 0.8rem; border-radius:12px;}
+[data-testid="stChatMessage"] p {line-height:1.6;}
+.veritas-brand {display:flex;align-items:center;gap:12px;margin-bottom:8px;}
+.veritas-brand strong {font-size:1.35rem;letter-spacing:.12em;color:#142D50;}
+.veritas-brand small {display:block;color:#64748B;font-size:.75rem;letter-spacing:0;}
+.veritas-status {font-size:.82rem;margin:8px 0;color:#166534;}
+.veritas-offline {color:#B45309;}
+.veritas-welcome {text-align:center;padding:2rem 0 1rem;color:#142D50;}
+.veritas-welcome h1 {font-size:2rem;margin:0;}
+.veritas-welcome p {color:#64748B;margin-top:.6rem;}
 </style>
 """, unsafe_allow_html=True)
-
 
 # --------------------------------------------------
 # API HELPERS
@@ -204,9 +186,6 @@ def show_query_result(data):
         subqueries,
     )
 
-    st.divider()
-    st.subheader("VERITAS Result")
-
     if decision == "answer":
         st.success("Evidence verification passed")
     elif decision == "answer_with_gaps":
@@ -220,28 +199,14 @@ def show_query_result(data):
     else:
         st.info(f"Decision: {decision}")
 
-    original_query = result.get("original_query")
-    if original_query:
-        st.caption(f"Question: {original_query}")
-
-    st.subheader("Answer")
-
     answer = result.get("answer")
     answer_status = result.get("answer_status")
 
     if answer and answer_status == "verified":
-        st.success("Verified answer")
-        st.markdown(
-            f'<div class="veritas-answer">{answer}</div>',
-            unsafe_allow_html=True,
-        )
+        st.markdown(answer)
 
     elif answer and answer_status == "partially_verified":
-        st.warning("Partially verified answer")
-        st.markdown(
-            f'<div class="veritas-answer">{answer}</div>',
-            unsafe_allow_html=True,
-        )
+        st.markdown(answer)
 
     else:
         st.error(
@@ -255,6 +220,33 @@ def show_query_result(data):
         st.caption(
             f"{len(verified_claims)} verified claim(s) included."
         )
+
+    if verified_claims and answer_status in ("verified", "partially_verified"):
+        with st.expander("Claim evidence — source traceability"):
+            st.caption("Sources are linked at assessment level, not independently verified for each claim.")
+            for claim in verified_claims:
+                st.write(claim)
+                seen = set()
+                for assessment in assessments:
+                    if not assessment.get("sufficient") or claim not in assessment.get("supported_claims", []):
+                        continue
+                    ids = set(assessment.get("supporting_evidence_ids") or [])
+                    for source in assessment.get("evidence") or []:
+                        if source.get("evidence_id") not in ids:
+                            continue
+                        key = evidence_key(source)
+                        if key is None or key in seen:
+                            continue
+                        seen.add(key)
+                        title = source.get("title") or "Untitled source"
+                        st.caption(title)
+                        url = source.get("url")
+                        if isinstance(url, str) and urlsplit(url).scheme in ("http", "https"):
+                            st.link_button("Open source", url)
+                        else:
+                            st.caption(str(source.get("content") or "")[:400])
+                if not seen:
+                    st.caption("No linked supporting source returned.")
 
     unresolved = result.get("unresolved_aspects") or []
 
@@ -281,8 +273,8 @@ def show_query_result(data):
     col1, col2, col3 = st.columns(3)
 
     col1.metric(
-        "Verification confidence",
-        f"{max(confidence_values):.0%}"
+        "Lowest assessment score",
+        f"{min(confidence_values):.0%}"
         if confidence_values else "N/A",
     )
 
@@ -296,9 +288,13 @@ def show_query_result(data):
         result.get("retries_used", 0),
     )
 
+    st.caption("Model-assessed evidence score; not a calibrated probability of correctness.")
     message = verification.get("message")
     if message:
         st.caption(message)
+
+    if not st.checkbox("Show supporting evidence and technical details", key="veritas_show_details"):
+        return
 
     # VERIFICATION DETAILS
 
@@ -413,780 +409,822 @@ def show_query_result(data):
 # HEADER AND SIDEBAR
 # --------------------------------------------------
 
-st.title("VERITAS")
+@st.cache_data(ttl=30, show_spinner=False)
+def backend_online():
+    try:
+        return api_get("/health", timeout=3).status_code == 200
+    except requests.RequestException:
+        return False
 
-st.caption(
-    "Truth-Grounded Agentic RAG with Live Retrieval and Persistent Memory"
-)
+
+# Session history supplies optional question context, never verified evidence.
+if "veritas_history" not in st.session_state:
+    st.session_state.veritas_history = []
+if "veritas_page" not in st.session_state:
+    st.session_state.veritas_page = "Ask VERITAS"
 
 with st.sidebar:
-    st.header("VERITAS")
-    st.caption("Agentic Retrieval System")
+    st.markdown("""<div class="veritas-brand">
+    <svg width="42" height="42" viewBox="0 0 48 48" aria-hidden="true">
+    <rect width="48" height="48" rx="11" fill="#142D50"/>
+    <path d="M10 12 L24 37 L38 12 H30 L24 25 L18 12Z" fill="white"/>
+    <path d="M30 12 H38 L24 37 L24 25Z" fill="#60A5FA"/>
+    </svg><div><strong>VERITAS</strong><small>Intelligence grounded in evidence.</small></div></div>""", unsafe_allow_html=True)
+    if st.button("＋ New research", type="primary", use_container_width=True):
+        st.session_state.veritas_history = []
+        st.session_state.pop("veritas_followup", None)
+        st.session_state.veritas_page = "Ask VERITAS"
+        st.session_state.pop("veritas_selected", None)
+        st.session_state.pop("veritas_show_details", None)
+        st.rerun()
+    for name in ["Ask VERITAS", "Knowledge Base", "Memory Center", "Activity", "System Health"]:
+        active = st.session_state.veritas_page == name
+        if st.button(name, key="nav_" + name, type="primary" if active else "secondary", use_container_width=True):
+            st.session_state.veritas_page = name
+            st.rerun()
     st.divider()
+    if backend_online():
+        st.markdown('<div class="veritas-status">● Backend online</div>', unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="veritas-status veritas-offline">● Backend unavailable</div>', unsafe_allow_html=True)
+    if st.button("Refresh connection", use_container_width=True):
+        backend_online.clear()
+        st.rerun()
 
-    try:
-        health = api_get("/health", timeout=5)
+page = st.session_state.veritas_page
+if page != "Ask VERITAS":
+    st.title(page)
 
-        if health.status_code == 200:
-            st.success("Backend Online")
+if page == "Ask VERITAS":
+    # Explicit opt-in avoids accidentally attaching unrelated research context.
+    prior_history = st.session_state.veritas_history
+    use_context = False
+    if prior_history:
+        use_context = st.checkbox("Follow up on latest research", key="veritas_followup")
+        if use_context:
+            st.caption("Context: " + prior_history[-1][0][:180])
+    # Native chat input stays at the bottom of the main page.
+    query = st.chat_input("Ask VERITAS anything…", max_chars=10000)
+    if query and query.strip():
+        pending_question = st.empty()
+        with pending_question.container():
+            with st.chat_message("user", avatar="👤"):
+                st.write(query.strip())
+        with st.spinner("Planning, retrieving and verifying evidence…"):
+            try:
+                effective_query = query.strip()
+                if use_context and prior_history:
+                    previous = prior_history[-1][1].get("_veritas_context_query", prior_history[-1][0])
+                    effective_query = (
+                        "Resolve references using the previous research question only; "
+                        "retrieve and verify fresh evidence for the follow-up question. "
+                        "Previous question: " + previous[-3000:] +
+                        "\nFollow-up question: " + query.strip()
+                    )
+                if len(effective_query) > 10000:
+                    st.warning("Question and context exceed the limit. Shorten the question or disable follow-up mode.")
+                    st.stop()
+                response = api_post("/query", json={"query": effective_query})
+                if response.status_code == 200:
+                    payload = response.json()
+                    payload["_veritas_context_query"] = effective_query
+                    st.session_state.veritas_history = (st.session_state.veritas_history + [(query.strip(), payload)])[-10:]
+                    st.session_state.pop("veritas_selected", None)
+                    st.session_state.pop("veritas_show_details", None)
+                else:
+                    st.error(f"Query failed ({response.status_code}): {response.text}")
+            except requests.RequestException as error:
+                st.error(f"Request failed: {error}")
+        pending_question.empty()
+    history = st.session_state.veritas_history
+    if history:
+        with st.sidebar:
+            st.caption("Recent research · this session")
+            selected = st.selectbox("Choose a result", list(range(len(history)-1, -1, -1)), format_func=lambda i: history[i][0][:75], key="veritas_selected", label_visibility="collapsed")
+        question, result = history[selected]
+        with st.chat_message("user", avatar="👤"):
+            st.write(question)
+        with st.chat_message("assistant", avatar="🛡️"):
+            context_query = result.get("_veritas_context_query", question)
+            if context_query != question:
+                with st.expander("Research context used"):
+                    st.write(context_query)
+            show_query_result(result)
+        st.download_button("Export result", json.dumps(result, indent=2, ensure_ascii=False), "veritas-result.json", "application/json")
+    else:
+        st.markdown('<div class="veritas-welcome"><h1>Knowledge you can trust.</h1><p>Research. Verify. Stay informed.</p></div>', unsafe_allow_html=True)
+        st.caption("Try a historical fact, a question about an uploaded document, or a current event.")
+    st.caption("Follow-up mode uses previous questions as context, not as evidence. Every answer is independently verified.")
+
+elif page == "Knowledge Base":
+
+
+    st.write(
+        "Upload documents to make them available for retrieval."
+    )
+
+    uploaded_file = st.file_uploader(
+        "Choose a document",
+        type=["pdf", "docx", "txt"],
+    )
+
+    if st.button(
+        "Upload and Index Document",
+        use_container_width=True,
+    ):
+
+        if uploaded_file is None:
+            st.warning("Select a document first.")
+
         else:
-            st.error("Backend Unavailable")
+            with st.spinner(
+                "Extracting, embedding and indexing..."
+            ):
+                try:
+                    response = requests.post(
+                        f"{API_URL}/documents/upload",
+                        files={
+                            "file": (
+                                uploaded_file.name,
+                                uploaded_file.getvalue(),
+                                uploaded_file.type
+                                or "application/octet-stream",
+                            )
+                        },
+                        timeout=300,
+                    )
 
-    except requests.RequestException:
-        st.error("Backend Offline")
+                    if response.status_code == 200:
+                        data = response.json()
+
+                        st.success("Document indexed successfully!")
+                        st.write("Filename:", data.get("file_name"))
+                        st.write(
+                            "Chunks created:",
+                            data.get("chunks_created"),
+                        )
+                    else:
+                        st.error(response.text)
+
+                except requests.RequestException as error:
+                    st.error(str(error))
+
 
     st.divider()
-    st.caption("Documents: PDF, DOCX, TXT")
-    st.caption("Maximum upload: 10 MB")
-    st.caption("Interface: Minimal black and white")
 
 
-# --------------------------------------------------
-# QUERY
-# --------------------------------------------------
-
-st.header("Ask VERITAS")
-
-query = st.text_area(
-    "Enter your question",
-    placeholder="Ask about your documents or current information...",
-    height=110,
-)
-
-if st.button("Submit Query", use_container_width=True):
-
-    if not query.strip():
-        st.warning("Please enter a question.")
-
-    else:
-        with st.spinner(
-            "VERITAS is planning, retrieving and verifying evidence..."
-        ):
-            try:
-                response = api_post(
-                    "/query",
-                    json={"query": query.strip()},
-                )
-
-                if response.status_code == 200:
-                    st.success("Query completed successfully.")
-                    show_query_result(response.json())
-                else:
-                    st.error(
-                        f"Query failed ({response.status_code}): "
-                        f"{response.text}"
-                    )
-
-            except requests.Timeout:
-                st.error("The query timed out. Please try again.")
-
-            except requests.RequestException as error:
-                st.error(f"Connection failed: {error}")
+    # --------------------------------------------------
+    # MEMORY CENTER
+    # --------------------------------------------------
 
 
-st.divider()
+elif page == "Memory Center":
+    section = st.radio("Memory workspace", ["Saved knowledge", "Proactive monitoring"], horizontal=True)
+    if section == "Saved knowledge":
 
-
-# --------------------------------------------------
-# DOCUMENTS
-# --------------------------------------------------
-
-st.header("Knowledge Base")
-
-st.write(
-    "Upload documents to make them available for retrieval."
-)
-
-uploaded_file = st.file_uploader(
-    "Choose a document",
-    type=["pdf", "docx", "txt"],
-)
-
-if st.button(
-    "Upload and Index Document",
-    use_container_width=True,
-):
-
-    if uploaded_file is None:
-        st.warning("Select a document first.")
-
-    else:
-        with st.spinner(
-            "Extracting, embedding and indexing..."
-        ):
-            try:
-                response = requests.post(
-                    f"{API_URL}/documents/upload",
-                    files={
-                        "file": (
-                            uploaded_file.name,
-                            uploaded_file.getvalue(),
-                            uploaded_file.type
-                            or "application/octet-stream",
-                        )
-                    },
-                    timeout=300,
-                )
-
-                if response.status_code == 200:
-                    data = response.json()
-
-                    st.success("Document indexed successfully!")
-                    st.write("Filename:", data.get("file_name"))
-                    st.write(
-                        "Chunks created:",
-                        data.get("chunks_created"),
-                    )
-                else:
-                    st.error(response.text)
-
-            except requests.RequestException as error:
-                st.error(str(error))
-
-
-st.divider()
-
-
-# --------------------------------------------------
-# MEMORY CENTER
-# --------------------------------------------------
-
-st.header("Memory Center")
-
-st.caption(
-    "Persistent Episodic Memory — Information stored by VERITAS "
-    "and retained across sessions."
-)
-
-try:
-    response = api_get("/memories")
-
-    if response.status_code == 200:
-        memory_data = response.json()
-        memories = memory_data.get("memories", [])
-
-        col1, col2 = st.columns(2)
-
-        col1.metric(
-            "Total Memories",
-            memory_data.get("total_count", 0),
-        )
-
-        col2.metric(
-            "Active Memories",
-            memory_data.get("active_count", 0),
-        )
-
-        st.divider()
-
-        st.subheader("Add a Memory")
 
         st.caption(
-            "Save useful information that VERITAS can retrieve "
-            "when answering future questions."
+            "Persistent Episodic Memory — Information stored by VERITAS "
+            "and retained across sessions."
         )
 
-        with st.form("add_memory"):
-            content = st.text_area(
-                "Memory content",
-                placeholder="Enter information you want VERITAS to remember...",
-                height=100,
-            )
-
-            submitted = st.form_submit_button("Save Memory")
-
-            if submitted:
-                if not content.strip():
-                    st.warning("Enter memory content.")
-
-                else:
-                    result = api_post(
-                        "/memories",
-                        json={
-                            "content": content,
-                            "metadata": {},
-                        },
-                    )
-
-                    if result.status_code == 200:
-                        st.success("Memory saved successfully.")
-                        st.rerun()
-                    else:
-                        st.error(result.text)
-
-        st.divider()
-
-        st.subheader("Saved Memories")
-
-        if not memories:
-            st.info("No memories stored yet.")
-
-        for memory in memories:
-            with st.expander(
-                f"{memory['status'].upper()} — "
-                f"{memory['created_at'][:10]}"
-            ):
-                st.write(memory["content"])
-                st.caption(f"Memory ID: {memory['id']}")
-
-                if memory["status"] == "active":
-                    if st.button(
-                        "Delete Memory",
-                        key=f"delete_{memory['id']}",
-                    ):
-                        result = api_delete(
-                            f"/memories/{memory['id']}"
-                        )
-
-                        if result.status_code == 200:
-                            st.success("Memory deleted.")
-                            st.rerun()
-                        else:
-                            st.error(result.text)
-
-    else:
-        st.error(response.text)
-
-except requests.RequestException as error:
-    st.error(f"Memory API unavailable: {error}")
-
-
-st.divider()
-
-
-# --------------------------------------------------
-# ACTIVITY MONITORING
-# --------------------------------------------------
-
-st.header("Activity Monitoring")
-
-try:
-    response = api_get("/activity?limit=50")
-
-    if response.status_code == 200:
-        activity = response.json()
-        summary = activity.get("summary", {})
-
-        col1, col2, col3 = st.columns(3)
-
-        col1.metric("Total Queries", summary.get("total", 0))
-        col2.metric("Successful", summary.get("successful", 0))
-        col3.metric("Failed", summary.get("failed", 0))
-
-        st.subheader("Query History")
-
-        history = activity.get("history", [])
-
-        if history:
-            for item in history:
-                with st.expander(
-                    f"{item['status'].upper()} — "
-                    f"{item['query'][:70]}"
-                ):
-                    st.write("Query:", item["query"])
-
-                    st.write(
-                        "Decision:",
-                        item.get("decision") or "N/A",
-                    )
-
-                    duration = item.get("duration_seconds")
-
-                    st.write(
-                        "Duration:",
-                        f"{duration:.2f} seconds"
-                        if duration is not None else "N/A",
-                    )
-
-                    st.write("Timestamp:", item.get("created_at"))
-
-                    if item.get("details"):
-                        st.json(item["details"])
-
-        else:
-            st.info("No query activity recorded yet.")
-
-    else:
-        st.error(response.text)
-
-except requests.RequestException as error:
-    st.error(f"Activity API unavailable: {error}")
-
-
-st.divider()
-
-
-# --------------------------------------------------
-# PROACTIVE INFORMATION MONITORING
-# --------------------------------------------------
-
-st.header("Proactive Information Monitoring")
-
-st.write(
-    "Monitor web pages for meaningful information changes. "
-    "VERITAS detects changes, verifies them with Groq, "
-    "and stores verified notifications."
-)
-
-
-# --------------------------------------------------
-# MANUAL CHECK NOW
-# --------------------------------------------------
-
-st.subheader("Run Monitoring")
-
-if st.button("Check Now", use_container_width=True):
-
-    with st.spinner(
-        "Checking monitored sources and verifying changes..."
-    ):
         try:
-            result = api_post(
-                "/monitoring/check-now",
-                timeout=300,
-            )
+            response = api_get("/memories")
 
-            if result.status_code == 200:
-                data = result.json()
-
-                st.success("Monitoring check completed.")
+            if response.status_code == 200:
+                memory_data = response.json()
+                memories = memory_data.get("memories", [])
 
                 col1, col2 = st.columns(2)
 
                 col1.metric(
-                    "Sources Checked",
-                    data.get("sources_checked", 0),
+                    "Total Memories",
+                    memory_data.get("total_count", 0),
                 )
 
                 col2.metric(
-                    "Verified Changes",
-                    data.get("verified_changes", 0),
+                    "Active Memories",
+                    memory_data.get("active_count", 0),
                 )
 
-                st.subheader("Check Results")
+                st.divider()
 
-                for item in data.get("results", []):
-                    status = item.get("status", "unknown")
-                    source_id = item.get("source_id", "N/A")
+                st.subheader("Add a Memory")
 
+                st.caption(
+                    "Save useful information that VERITAS can retrieve "
+                    "when answering future questions."
+                )
+
+                with st.form("add_memory"):
+                    content = st.text_area(
+                        "Memory content",
+                        placeholder="Enter information you want VERITAS to remember...",
+                        height=100,
+                    )
+
+                    submitted = st.form_submit_button("Save Memory")
+
+                    if submitted:
+                        if not content.strip():
+                            st.warning("Enter memory content.")
+
+                        else:
+                            result = api_post(
+                                "/memories",
+                                json={
+                                    "content": content,
+                                    "metadata": {},
+                                },
+                            )
+
+                            if result.status_code == 200:
+                                st.success("Memory saved successfully.")
+                                st.rerun()
+                            else:
+                                st.error(result.text)
+
+                st.divider()
+
+                st.subheader("Saved Memories")
+
+                if not memories:
+                    st.info("No memories stored yet.")
+
+                for memory in memories:
                     with st.expander(
-                        f"Source {source_id} — {status.upper()}"
+                        f"{memory['status'].upper()} — "
+                        f"{memory['created_at'][:10]}"
                     ):
-                        st.write("Status:", status)
+                        st.write(memory["content"])
+                        st.caption(f"Memory ID: {memory['id']}")
 
-                        if item.get("summary"):
-                            st.write("Summary:", item["summary"])
+                        if memory["status"] == "active":
+                            if st.button(
+                                "Delete Memory",
+                                key=f"delete_{memory['id']}",
+                            ):
+                                result = api_delete(
+                                    f"/memories/{memory['id']}"
+                                )
 
-                        confidence = item.get("confidence")
-
-                        if confidence is not None:
-                            st.write(
-                                "Confidence:",
-                                f"{confidence:.0%}",
-                            )
-
-                        if item.get("previous_facts"):
-                            st.write(
-                                "Previous facts:",
-                                item["previous_facts"],
-                            )
-
-                        if item.get("updated_facts"):
-                            st.write(
-                                "Updated facts:",
-                                item["updated_facts"],
-                            )
-
-                        if item.get("message"):
-                            st.caption(item["message"])
-
-                st.info(
-                    "Refresh the notification list below to view saved changes."
-                )
+                                if result.status_code == 200:
+                                    st.success("Memory deleted.")
+                                    st.rerun()
+                                else:
+                                    st.error(result.text)
 
             else:
-                st.error(f"Monitoring failed: {result.text}")
-
-        except requests.Timeout:
-            st.error(
-                "Monitoring timed out. Check the backend logs."
-            )
+                st.error(response.text)
 
         except requests.RequestException as error:
-            st.error(f"Monitoring API unavailable: {error}")
+            st.error(f"Memory API unavailable: {error}")
 
 
-st.divider()
+        st.divider()
 
 
-# --------------------------------------------------
-# REGISTER A SOURCE
-# --------------------------------------------------
+        # --------------------------------------------------
+        # ACTIVITY MONITORING
+        # --------------------------------------------------
 
-st.subheader("Register a Source")
 
-with st.form("register_monitor_source"):
+    else:
 
-    source_title = st.text_input(
-        "Source name",
-        placeholder="Example: University announcements",
-    )
 
-    source_url = st.text_input(
-        "Web page URL",
-        placeholder="https://example.com/announcements",
-    )
+        st.write(
+            "Monitor web pages for meaningful information changes. "
+            "VERITAS detects changes, verifies them with Groq, "
+            "and stores verified notifications."
+        )
 
-    baseline_content = st.text_area(
-        "Current page content (baseline)",
-        placeholder=(
-            "Paste the current page text that VERITAS "
-            "should compare against."
-        ),
-        height=150,
-    )
 
-    check_interval = st.number_input(
-        "Check interval (minutes)",
-        min_value=5,
-        max_value=10080,
-        value=60,
-        step=5,
-    )
+        # --------------------------------------------------
+        # MANUAL CHECK NOW
+        # --------------------------------------------------
 
-    register_submitted = st.form_submit_button(
-        "Register Source",
-        use_container_width=True,
-    )
+        st.subheader("Run Monitoring")
 
-    if register_submitted:
+        if st.button("Check Now", use_container_width=True):
 
-        if not source_title.strip():
-            st.warning("Enter a source name.")
-
-        elif not source_url.strip():
-            st.warning("Enter a source URL.")
-
-        elif not baseline_content.strip():
-            st.warning("Enter the current page content.")
-
-        else:
-            try:
-                with st.spinner(
-                    "Registering monitoring source..."
-                ):
+            with st.spinner(
+                "Checking monitored sources and verifying changes..."
+            ):
+                try:
                     result = api_post(
-                        "/monitoring/sources",
-                        json={
-                            "title": source_title.strip(),
-                            "url": source_url.strip(),
-                            "baseline_content": baseline_content.strip(),
-                            "check_interval_minutes": int(check_interval),
-                        },
+                        "/monitoring/check-now",
+                        timeout=300,
                     )
 
-                if result.status_code in (200, 201):
-                    st.success("Monitoring source registered.")
-                    st.rerun()
-                else:
-                    st.error(
-                        f"Registration failed: {result.text}"
-                    )
+                    if result.status_code == 200:
+                        data = result.json()
 
-            except requests.RequestException as error:
-                st.error(
-                    f"Monitoring API unavailable: {error}"
-                )
+                        st.success("Monitoring check completed.")
 
+                        col1, col2 = st.columns(2)
 
-st.divider()
-
-
-# --------------------------------------------------
-# REGISTERED SOURCES
-# --------------------------------------------------
-
-st.subheader("Registered Sources")
-
-if st.button(
-    "Refresh Monitoring Data",
-    key="refresh_monitoring",
-):
-    st.rerun()
-
-try:
-    source_response = api_get("/monitoring/sources")
-
-    if source_response.status_code == 200:
-        source_data = source_response.json()
-
-        sources = (
-            source_data if isinstance(source_data, list)
-            else source_data.get("sources", [])
-        )
-
-        if sources:
-            st.metric("Registered Sources", len(sources))
-
-            for source in sources:
-                source_id = source.get("id")
-
-                with st.expander(
-                    source.get("title", f"Source {source_id}")
-                ):
-                    st.write("URL:", source.get("url"))
-
-                    st.write(
-                        "Status:",
-                        "Active"
-                        if source.get("is_active", True)
-                        else "Inactive",
-                    )
-
-                    st.write(
-                        "Check interval:",
-                        f"{source.get('check_interval_minutes', 'N/A')} minutes",
-                    )
-
-                    st.write(
-                        "Last checked:",
-                        source.get("last_checked_at")
-                        or "Not checked yet",
-                    )
-
-                    if source_id is not None:
-                        if st.button(
-                            "Delete Source",
-                            key=f"delete_source_{source_id}",
-                        ):
-                            try:
-                                delete_response = api_delete(
-                                    f"/monitoring/sources/{source_id}"
-                                )
-
-                                if delete_response.status_code == 200:
-                                    st.success("Source deleted.")
-                                    st.rerun()
-                                else:
-                                    st.error(delete_response.text)
-
-                            except requests.RequestException as error:
-                                st.error(str(error))
-
-        else:
-            st.info(
-                "No monitoring sources registered yet."
-            )
-
-    else:
-        st.error(source_response.text)
-
-except requests.RequestException as error:
-    st.error(
-        f"Could not load monitoring sources: {error}"
-    )
-
-
-st.divider()
-
-
-# --------------------------------------------------
-# VERIFIED CHANGE NOTIFICATIONS
-# --------------------------------------------------
-
-st.subheader("Verified Change Notifications")
-
-try:
-    notification_response = api_get(
-        "/monitoring/notifications?unread_only=false&limit=50"
-    )
-
-    if notification_response.status_code == 200:
-        notification_data = notification_response.json()
-
-        notifications = (
-            notification_data if isinstance(notification_data, list)
-            else notification_data.get("notifications", [])
-        )
-
-        unread_count = sum(
-            1 for item in notifications
-            if not item.get("is_read", False)
-        )
-
-        col1, col2 = st.columns(2)
-
-        col1.metric(
-            "Total Notifications",
-            len(notifications),
-        )
-
-        col2.metric(
-            "Unread Notifications",
-            unread_count,
-        )
-
-        if notifications:
-
-            for notification in notifications:
-                notification_id = notification.get("id")
-                is_read = notification.get("is_read", False)
-
-                title = notification.get(
-                    "source_title",
-                    f"Notification {notification_id}",
-                )
-
-                status_label = (
-                    "READ" if is_read else "UNREAD"
-                )
-
-                with st.expander(
-                    f"{status_label} — {title}"
-                ):
-
-                    st.caption(
-                        f"Detected: "
-                        f"{notification.get('detected_at', 'N/A')}"
-                    )
-
-                    if notification.get("verified"):
-                        st.success("VERIFIED CHANGE")
-                    else:
-                        st.warning("NOT VERIFIED")
-
-                    confidence = notification.get("confidence")
-
-                    if confidence is not None:
-                        st.metric(
-                            "Verification Confidence",
-                            f"{confidence:.0%}",
-                        )
-                    else:
-                        st.caption(
-                            "Confidence was not stored for this older notification."
+                        col1.metric(
+                            "Sources Checked",
+                            data.get("sources_checked", 0),
                         )
 
-                    st.divider()
-
-                    st.markdown("### What changed?")
-
-                    st.write(
-                        notification.get("summary")
-                        or "No summary available."
-                    )
-
-                    previous_facts = (
-                        notification.get("previous_facts") or []
-                    )
-
-                    updated_facts = (
-                        notification.get("updated_facts") or []
-                    )
-
-                    old_content = (
-                        notification.get("old_content") or ""
-                    )
-
-                    new_content = (
-                        notification.get("new_content") or ""
-                    )
-
-                    st.markdown("### Fact comparison")
-
-                    col1, col2 = st.columns(2)
-
-                    with col1:
-                        st.markdown("**PREVIOUS FACT**")
-
-                        if previous_facts:
-                            for fact in previous_facts:
-                                st.info(fact)
-                        else:
-                            st.info(
-                                old_content
-                                or "No previous fact stored."
-                            )
-
-                    with col2:
-                        st.markdown("**UPDATED FACT**")
-
-                        if updated_facts:
-                            for fact in updated_facts:
-                                st.success(fact)
-                        else:
-                            st.success(
-                                new_content
-                                or "No updated fact stored."
-                            )
-
-                    source_url = (
-                        notification.get("source_url")
-                        or notification.get("url")
-                    )
-
-                    if source_url:
-                        st.markdown(
-                            f"[Open monitored source]({source_url})"
+                        col2.metric(
+                            "Verified Changes",
+                            data.get("verified_changes", 0),
                         )
 
-                    with st.expander(
-                        "View complete previous content"
-                    ):
-                        st.write(
-                            old_content
-                            or "No previous content stored."
-                        )
+                        st.subheader("Check Results")
 
-                    with st.expander(
-                        "View complete updated content"
-                    ):
-                        st.write(
-                            new_content
-                            or "No updated content stored."
-                        )
+                        for item in data.get("results", []):
+                            status = item.get("status", "unknown")
+                            source_id = item.get("source_id", "N/A")
 
-                    if (
-                        not is_read
-                        and notification_id is not None
-                    ):
-                        if st.button(
-                            "Mark as Read",
-                            key=f"read_notification_{notification_id}",
-                        ):
-                            try:
-                                read_response = api_patch(
-                                    f"/monitoring/notifications/{notification_id}/read"
-                                )
+                            with st.expander(
+                                f"Source {source_id} — {status.upper()}"
+                            ):
+                                st.write("Status:", status)
 
-                                if read_response.status_code == 200:
-                                    st.success(
-                                        "Notification marked as read."
+                                if item.get("summary"):
+                                    st.write("Summary:", item["summary"])
+
+                                confidence = item.get("confidence")
+
+                                if confidence is not None:
+                                    st.write(
+                                        "Confidence:",
+                                        f"{confidence:.0%}",
                                     )
-                                    st.rerun()
-                                else:
-                                    st.error(read_response.text)
 
-                            except requests.RequestException as error:
-                                st.error(str(error))
+                                if item.get("previous_facts"):
+                                    st.write(
+                                        "Previous facts:",
+                                        item["previous_facts"],
+                                    )
 
-        else:
-            st.info(
-                "No notifications yet. VERITAS will display "
-                "verified information changes here."
+                                if item.get("updated_facts"):
+                                    st.write(
+                                        "Updated facts:",
+                                        item["updated_facts"],
+                                    )
+
+                                if item.get("message"):
+                                    st.caption(item["message"])
+
+                        st.info(
+                            "Refresh the notification list below to view saved changes."
+                        )
+
+                    else:
+                        st.error(f"Monitoring failed: {result.text}")
+
+                except requests.Timeout:
+                    st.error(
+                        "Monitoring timed out. Check the backend logs."
+                    )
+
+                except requests.RequestException as error:
+                    st.error(f"Monitoring API unavailable: {error}")
+
+
+        st.divider()
+
+
+        # --------------------------------------------------
+        # REGISTER A SOURCE
+        # --------------------------------------------------
+
+        st.subheader("Register a Source")
+
+        with st.form("register_monitor_source"):
+
+            source_title = st.text_input(
+                "Source name",
+                placeholder="Example: University announcements",
             )
 
-    else:
-        st.error(notification_response.text)
+            source_url = st.text_input(
+                "Web page URL",
+                placeholder="https://example.com/announcements",
+            )
 
-except requests.RequestException as error:
-    st.error(
-        f"Could not load notifications: {error}"
-    )
+            baseline_content = st.text_area(
+                "Current page content (baseline)",
+                placeholder=(
+                    "Paste the current page text that VERITAS "
+                    "should compare against."
+                ),
+                height=150,
+            )
+
+            check_interval = st.number_input(
+                "Check interval (minutes)",
+                min_value=5,
+                max_value=10080,
+                value=60,
+                step=5,
+            )
+
+            register_submitted = st.form_submit_button(
+                "Register Source",
+                use_container_width=True,
+            )
+
+            if register_submitted:
+
+                if not source_title.strip():
+                    st.warning("Enter a source name.")
+
+                elif not source_url.strip():
+                    st.warning("Enter a source URL.")
+
+                elif not baseline_content.strip():
+                    st.warning("Enter the current page content.")
+
+                else:
+                    try:
+                        with st.spinner(
+                            "Registering monitoring source..."
+                        ):
+                            result = api_post(
+                                "/monitoring/sources",
+                                json={
+                                    "title": source_title.strip(),
+                                    "url": source_url.strip(),
+                                    "baseline_content": baseline_content.strip(),
+                                    "check_interval_minutes": int(check_interval),
+                                },
+                            )
+
+                        if result.status_code in (200, 201):
+                            st.success("Monitoring source registered.")
+                            st.rerun()
+                        else:
+                            st.error(
+                                f"Registration failed: {result.text}"
+                            )
+
+                    except requests.RequestException as error:
+                        st.error(
+                            f"Monitoring API unavailable: {error}"
+                        )
 
 
-st.divider()
+        st.divider()
 
-st.caption(
-    "VERITAS | Agentic RAG | FastAPI | Streamlit | LangGraph"
-)
+
+        # --------------------------------------------------
+        # REGISTERED SOURCES
+        # --------------------------------------------------
+
+        st.subheader("Registered Sources")
+
+        if st.button(
+            "Refresh Monitoring Data",
+            key="refresh_monitoring",
+        ):
+            st.rerun()
+
+        try:
+            source_response = api_get("/monitoring/sources")
+
+            if source_response.status_code == 200:
+                source_data = source_response.json()
+
+                sources = (
+                    source_data if isinstance(source_data, list)
+                    else source_data.get("sources", [])
+                )
+
+                if sources:
+                    st.metric("Registered Sources", len(sources))
+
+                    for source in sources:
+                        source_id = source.get("id")
+
+                        with st.expander(
+                            source.get("title", f"Source {source_id}")
+                        ):
+                            st.write("URL:", source.get("url"))
+
+                            st.write(
+                                "Status:",
+                                "Active"
+                                if source.get("is_active", True)
+                                else "Inactive",
+                            )
+
+                            st.write(
+                                "Check interval:",
+                                f"{source.get('check_interval_minutes', 'N/A')} minutes",
+                            )
+
+                            st.write(
+                                "Last checked:",
+                                source.get("last_checked_at")
+                                or "Not checked yet",
+                            )
+
+                            if source_id is not None:
+                                if st.button(
+                                    "Delete Source",
+                                    key=f"delete_source_{source_id}",
+                                ):
+                                    try:
+                                        delete_response = api_delete(
+                                            f"/monitoring/sources/{source_id}"
+                                        )
+
+                                        if delete_response.status_code == 200:
+                                            st.success("Source deleted.")
+                                            st.rerun()
+                                        else:
+                                            st.error(delete_response.text)
+
+                                    except requests.RequestException as error:
+                                        st.error(str(error))
+
+                else:
+                    st.info(
+                        "No monitoring sources registered yet."
+                    )
+
+            else:
+                st.error(source_response.text)
+
+        except requests.RequestException as error:
+            st.error(
+                f"Could not load monitoring sources: {error}"
+            )
+
+
+        st.divider()
+
+
+        # --------------------------------------------------
+        # VERIFIED CHANGE NOTIFICATIONS
+        # --------------------------------------------------
+
+        st.subheader("Verified Change Notifications")
+
+        try:
+            notification_response = api_get(
+                "/monitoring/notifications?unread_only=false&limit=50"
+            )
+
+            if notification_response.status_code == 200:
+                notification_data = notification_response.json()
+
+                notifications = (
+                    notification_data if isinstance(notification_data, list)
+                    else notification_data.get("notifications", [])
+                )
+
+                unread_count = sum(
+                    1 for item in notifications
+                    if not item.get("is_read", False)
+                )
+
+                col1, col2 = st.columns(2)
+
+                col1.metric(
+                    "Total Notifications",
+                    len(notifications),
+                )
+
+                col2.metric(
+                    "Unread Notifications",
+                    unread_count,
+                )
+
+                if notifications:
+
+                    for notification in notifications:
+                        notification_id = notification.get("id")
+                        is_read = notification.get("is_read", False)
+
+                        title = notification.get(
+                            "source_title",
+                            f"Notification {notification_id}",
+                        )
+
+                        status_label = (
+                            "READ" if is_read else "UNREAD"
+                        )
+
+                        with st.expander(
+                            f"{status_label} — {title}"
+                        ):
+
+                            st.caption(
+                                f"Detected: "
+                                f"{notification.get('detected_at', 'N/A')}"
+                            )
+
+                            if notification.get("verified"):
+                                st.success("VERIFIED CHANGE")
+                            else:
+                                st.warning("NOT VERIFIED")
+
+                            confidence = notification.get("confidence")
+
+                            if confidence is not None:
+                                st.metric(
+                                    "Verification Confidence",
+                                    f"{confidence:.0%}",
+                                )
+                            else:
+                                st.caption(
+                                    "Confidence was not stored for this older notification."
+                                )
+
+                            st.divider()
+
+                            st.markdown("### What changed?")
+
+                            st.write(
+                                notification.get("summary")
+                                or "No summary available."
+                            )
+
+                            previous_facts = (
+                                notification.get("previous_facts") or []
+                            )
+
+                            updated_facts = (
+                                notification.get("updated_facts") or []
+                            )
+
+                            old_content = (
+                                notification.get("old_content") or ""
+                            )
+
+                            new_content = (
+                                notification.get("new_content") or ""
+                            )
+
+                            st.markdown("### Fact comparison")
+
+                            col1, col2 = st.columns(2)
+
+                            with col1:
+                                st.markdown("**PREVIOUS FACT**")
+
+                                if previous_facts:
+                                    for fact in previous_facts:
+                                        st.info(fact)
+                                else:
+                                    st.info(
+                                        old_content
+                                        or "No previous fact stored."
+                                    )
+
+                            with col2:
+                                st.markdown("**UPDATED FACT**")
+
+                                if updated_facts:
+                                    for fact in updated_facts:
+                                        st.success(fact)
+                                else:
+                                    st.success(
+                                        new_content
+                                        or "No updated fact stored."
+                                    )
+
+                            source_url = (
+                                notification.get("source_url")
+                                or notification.get("url")
+                            )
+
+                            if source_url:
+                                st.markdown(
+                                    f"[Open monitored source]({source_url})"
+                                )
+
+                            with st.expander(
+                                "View complete previous content"
+                            ):
+                                st.write(
+                                    old_content
+                                    or "No previous content stored."
+                                )
+
+                            with st.expander(
+                                "View complete updated content"
+                            ):
+                                st.write(
+                                    new_content
+                                    or "No updated content stored."
+                                )
+
+                            if (
+                                not is_read
+                                and notification_id is not None
+                            ):
+                                if st.button(
+                                    "Mark as Read",
+                                    key=f"read_notification_{notification_id}",
+                                ):
+                                    try:
+                                        read_response = api_patch(
+                                            f"/monitoring/notifications/{notification_id}/read"
+                                        )
+
+                                        if read_response.status_code == 200:
+                                            st.success(
+                                                "Notification marked as read."
+                                            )
+                                            st.rerun()
+                                        else:
+                                            st.error(read_response.text)
+
+                                    except requests.RequestException as error:
+                                        st.error(str(error))
+
+                else:
+                    st.info(
+                        "No notifications yet. VERITAS will display "
+                        "verified information changes here."
+                    )
+
+            else:
+                st.error(notification_response.text)
+
+        except requests.RequestException as error:
+            st.error(
+                f"Could not load notifications: {error}"
+            )
+
+
+        st.divider()
+
+
+elif page == "Activity":
+
+
+    try:
+        response = api_get("/activity?limit=50")
+
+        if response.status_code == 200:
+            activity = response.json()
+            summary = activity.get("summary", {})
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric("Total Queries", summary.get("total", 0))
+            col2.metric("Successful", summary.get("successful", 0))
+            col3.metric("Failed", summary.get("failed", 0))
+
+            st.subheader("Query History")
+
+            history = activity.get("history", [])
+
+            if history:
+                for item in history:
+                    with st.expander(
+                        f"{item['status'].upper()} — "
+                        f"{item['query'][:70]}"
+                    ):
+                        st.write("Query:", item["query"])
+
+                        st.write(
+                            "Decision:",
+                            item.get("decision") or "N/A",
+                        )
+
+                        duration = item.get("duration_seconds")
+
+                        st.write(
+                            "Duration:",
+                            f"{duration:.2f} seconds"
+                            if duration is not None else "N/A",
+                        )
+
+                        st.write("Timestamp:", item.get("created_at"))
+
+                        if item.get("details"):
+                            st.json(item["details"])
+
+            else:
+                st.info("No query activity recorded yet.")
+
+        else:
+            st.error(response.text)
+
+    except requests.RequestException as error:
+        st.error(f"Activity API unavailable: {error}")
+
+
+    st.divider()
+
+
+    # --------------------------------------------------
+    # PROACTIVE INFORMATION MONITORING
+    # --------------------------------------------------
+
+
+elif page == "System Health":
+    st.write("Backend connection:", "Online" if backend_online() else "Unavailable")
+    st.caption("Connection status only; individual services are not independently tested here.")
+
+if page != "Ask VERITAS":
+    st.caption("VERITAS | Agentic RAG | FastAPI | Streamlit | LangGraph")

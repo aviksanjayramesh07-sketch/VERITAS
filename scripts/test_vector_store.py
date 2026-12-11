@@ -1,4 +1,4 @@
-
+import pytest
 import sys
 import tempfile
 from pathlib import Path
@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.retrieval.vector_store import VectorStore
 
-
+@pytest.mark.parametrize("backend", ["numpy"])
 def test_backend(backend):
     print(f"\nTesting {backend.upper()} backend...")
 

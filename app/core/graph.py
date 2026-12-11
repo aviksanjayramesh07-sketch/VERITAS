@@ -1,9 +1,23 @@
 
 from typing import Any, TypedDict
+import re
 
 from langgraph.graph import END, START, StateGraph
 
 from app.core.retry import RetryController
+
+
+def format_verified_claims(claims: list[str]) -> str:
+    """Present verified claims without generating new factual content."""
+    sentences = []
+    for claim in claims:
+        claim = re.sub(r"\s+", " ", claim).strip()
+        if not claim:
+            continue
+        if claim[-1] not in ".!?":
+            claim += "."
+        sentences.append(claim)
+    return (" " if len(sentences) <= 2 else "\n\n").join(sentences)
 
 
 class VeritasState(TypedDict, total=False):
@@ -113,13 +127,13 @@ class VeritasGraph:
                         seen_gaps.add(normalized)
 
         if decision == "answer" and supported_claims:
-            answer = " ".join(supported_claims)
+            answer = format_verified_claims(supported_claims)
             answer_status = "verified"
 
         elif decision == "answer_with_gaps" and supported_claims:
             answer = (
-                "Partially verified answer: "
-                + " ".join(supported_claims)
+                "Partially verified answer:\n\n"
+                + format_verified_claims(supported_claims)
             )
             answer_status = "partially_verified"
 
