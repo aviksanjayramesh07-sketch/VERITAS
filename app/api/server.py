@@ -20,9 +20,9 @@ MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt"}
 
 
-# =========================
-# APPLICATION LIFECYCLE
-# =========================
+
+
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -60,9 +60,9 @@ app = FastAPI(
 )
 
 
-# =========================
-# REQUEST MODELS
-# =========================
+
+
+
 
 class QueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=10000)
@@ -120,9 +120,9 @@ class HealthResponse(BaseModel):
     version: str
 
 
-# =========================
-# QUERY EXECUTION
-# =========================
+
+
+
 
 def execute_query(query: str) -> dict[str, Any]:
     from app.core.graph import run_veritas
@@ -225,9 +225,9 @@ def process_query(request: QueryRequest):
         ) from error
 
 
-# =========================
-# DOCUMENT MANAGEMENT
-# =========================
+
+
+
 
 @app.post("/documents/upload", tags=["Documents"])
 async def upload_document(file: UploadFile = File(...)):
@@ -290,9 +290,9 @@ async def upload_document(file: UploadFile = File(...)):
         ) from error
 
 
-# =========================
-# MEMORY MANAGEMENT
-# =========================
+
+
+
 
 @app.get("/memories", tags=["Memory"])
 def list_memories():
@@ -366,9 +366,9 @@ def delete_memory(memory_id: str):
         ) from error
 
 
-# =========================
-# ACTIVITY MONITORING
-# =========================
+
+
+
 
 @app.get("/activity", tags=["Monitoring"])
 def get_activity(limit: int = 50):
@@ -396,9 +396,9 @@ def get_activity(limit: int = 50):
         ) from error
 
 
-# =========================
-# PROACTIVE CHANGE MONITORING
-# =========================
+
+
+
 
 @app.post("/monitoring/sources", tags=["Proactive Monitoring"])
 def add_monitored_source(request: MonitorSourceRequest):
@@ -564,9 +564,9 @@ def mark_change_notification_read(notification_id: int):
         ) from error
 
 
-# =========================
-# MANUAL MONITORING TRIGGER
-# =========================
+
+
+
 
 @app.post(
     "/monitoring/check-now",

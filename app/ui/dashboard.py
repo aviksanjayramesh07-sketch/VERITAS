@@ -194,9 +194,9 @@ section[data-testid="stSidebar"][data-testid="stSidebar"] [data-testid="stFileUp
 </style>
 """, unsafe_allow_html=True)
 
-# --------------------------------------------------
-# API HELPERS
-# --------------------------------------------------
+
+
+
 
 def format_timestamp(value):
     try:
@@ -231,9 +231,9 @@ def api_patch(endpoint, timeout=15, **kwargs):
     )
 
 
-# --------------------------------------------------
-# EVIDENCE HELPERS
-# --------------------------------------------------
+
+
+
 
 def evidence_key(item):
     """Create a stable key for identifying duplicate evidence."""
@@ -332,9 +332,9 @@ def show_evidence(evidence, index, flat=False):
                 st.json(metadata)
 
 
-# --------------------------------------------------
-# QUERY RESULT DISPLAY
-# --------------------------------------------------
+
+
+
 
 def show_query_result(data):
     result = data.get("result", data)
@@ -465,7 +465,7 @@ def show_query_result(data):
     if not st.checkbox("Show supporting evidence and technical details", key="veritas_show_details"):
         return
 
-    # VERIFICATION DETAILS
+    
 
     st.divider()
     st.subheader("Verification Details")
@@ -525,7 +525,7 @@ def show_query_result(data):
             "No detailed verification assessments were returned."
         )
 
-    # RETRIEVAL PLAN
+    
 
     st.divider()
     st.subheader("Retrieval Plan")
@@ -554,7 +554,7 @@ def show_query_result(data):
                 subquery.get("evidence_count", 0),
             )
 
-    # UNIQUE EVIDENCE
+    
 
     st.divider()
     st.subheader("Evidence")
@@ -574,9 +574,9 @@ def show_query_result(data):
         st.json(result)
 
 
-# --------------------------------------------------
-# HEADER AND SIDEBAR
-# --------------------------------------------------
+
+
+
 
 @st.cache_data(ttl=30, show_spinner=False)
 def backend_online():
@@ -913,9 +913,9 @@ elif page == "Knowledge Base":
     st.divider()
 
 
-    # --------------------------------------------------
-    # MEMORY CENTER
-    # --------------------------------------------------
+    
+    
+    
 
 
 elif page in ("Memory Center", "Monitoring", "Updates"):
@@ -986,9 +986,9 @@ elif page in ("Memory Center", "Monitoring", "Updates"):
         st.divider()
 
 
-        # --------------------------------------------------
-        # ACTIVITY MONITORING
-        # --------------------------------------------------
+        
+        
+        
 
 
     else:
@@ -1002,9 +1002,9 @@ elif page in ("Memory Center", "Monitoring", "Updates"):
             )
 
 
-            # --------------------------------------------------
-            # MANUAL CHECK NOW
-            # --------------------------------------------------
+            
+            
+            
 
             st.subheader("Run Monitoring")
             try:
@@ -1098,9 +1098,9 @@ elif page in ("Memory Center", "Monitoring", "Updates"):
             st.divider()
 
 
-            # --------------------------------------------------
-            # REGISTER A SOURCE
-            # --------------------------------------------------
+            
+            
+            
 
             st.subheader("Registered Sources")
 
@@ -1191,9 +1191,9 @@ elif page in ("Memory Center", "Monitoring", "Updates"):
             st.divider()
 
 
-            # --------------------------------------------------
-            # VERIFIED CHANGE NOTIFICATIONS
-            # --------------------------------------------------
+            
+            
+            
 
             with st.expander("Add monitoring source"):
                 with st.form("register_monitor_source", clear_on_submit=True):
@@ -1269,9 +1269,9 @@ elif page in ("Memory Center", "Monitoring", "Updates"):
                 st.divider()
 
 
-                # --------------------------------------------------
-                # REGISTERED SOURCES
-                # --------------------------------------------------
+                
+                
+                
 
 
         if page == "Updates":
@@ -1540,9 +1540,9 @@ elif page == "Activity":
     st.divider()
 
 
-    # --------------------------------------------------
-    # PROACTIVE INFORMATION MONITORING
-    # --------------------------------------------------
+    
+    
+    
 
 
 elif page == "Research Lab":
