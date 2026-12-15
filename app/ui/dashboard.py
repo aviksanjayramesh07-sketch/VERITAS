@@ -3,6 +3,7 @@ import streamlit as st
 import requests
 import os
 import json
+from app.core import conversations as chats
 from urllib.parse import urlsplit, urlunsplit
 
 API_URL = os.getenv("VERITAS_API_URL", "http://127.0.0.1:8000").rstrip("/")
@@ -419,11 +420,11 @@ def backend_online():
         return False
 
 
-# Session history supplies optional question context, never verified evidence.
-if "veritas_history" not in st.session_state:
-    st.session_state.veritas_history = []
 if "veritas_page" not in st.session_state:
     st.session_state.veritas_page = "Ask VERITAS"
+if "chat_id" not in st.session_state:
+    existing = chats.list_chats()
+    st.session_state.chat_id = existing[0][0] if existing else chats.create()
 
 with st.sidebar:
     st.markdown("""<div class="veritas-brand">
@@ -432,15 +433,19 @@ with st.sidebar:
     <path d="M10 12 L24 37 L38 12 H30 L24 25 L18 12Z" fill="white"/>
     <path d="M30 12 H38 L24 37 L24 25Z" fill="#60A5FA"/>
     </svg><div><strong>VERITAS</strong><small>Intelligence grounded in evidence.</small></div></div>""", unsafe_allow_html=True)
-    if st.button("＋ New research", type="primary", use_container_width=True):
-        st.session_state.veritas_history = []
-        st.session_state.pop("veritas_followup", None)
+    if st.button("＋ New chat", type="primary", use_container_width=True):
+        st.session_state.chat_id = chats.create()
         st.session_state.veritas_page = "Ask VERITAS"
-        st.session_state.pop("veritas_selected", None)
-        st.session_state.pop("veritas_show_details", None)
         st.rerun()
-    if st.session_state.veritas_page == "Ask VERITAS":
-        st.checkbox("Follow up on latest research", key="veritas_followup", disabled=not bool(st.session_state.veritas_history))
+    st.caption("CONVERSATIONS")
+    search = st.text_input("Find a chat", placeholder="Search titles", label_visibility="collapsed")
+    for ident, title in chats.list_chats():
+        if search.casefold() not in title.casefold(): continue
+        if st.button(title, key="chat_"+ident, use_container_width=True):
+            st.session_state.chat_id = ident
+            st.session_state.veritas_page = "Ask VERITAS"
+            st.rerun()
+    st.divider()
     for name in ["Ask VERITAS", "Knowledge Base", "Memory Center", "Activity", "Research Lab", "System Health"]:
         active = st.session_state.veritas_page == name
         if st.button(name, key="nav_" + name, type="primary" if active else "secondary", use_container_width=True):
@@ -460,88 +465,60 @@ if page != "Ask VERITAS":
     st.title(page)
 
 if page == "Ask VERITAS":
-    # Explicit opt-in avoids accidentally attaching unrelated research context.
-    prior_history = st.session_state.veritas_history
-    use_context = bool(prior_history and st.session_state.get("veritas_followup"))
-    # Native chat input stays at the bottom of the main page.
-    with st.sidebar:
-        reuse_recent = st.checkbox("Reuse recent answer (up to 5 minutes)", value=False, help="Optional cache; turn off for fresh research.")
-    query = st.chat_input("Ask VERITAS anything…", max_chars=10000)
-    if query and query.strip():
-        pending_question = st.empty()
-        with pending_question.container():
-            with st.chat_message("user", avatar="👤"):
-                st.write(query.strip())
-        with st.spinner("Planning, retrieving and verifying evidence…"):
-            try:
-                effective_query = query.strip()
-                if use_context and prior_history:
-                    previous = "\n".join(q + "\nPrior answer (context only): " + str((p.get("result") or {}).get("answer", ""))[:600] for q, p in prior_history[-3:])
-                    effective_query = (
-                        "Resolve references using previous questions and answers as context only, never as evidence; "
-                        "retrieve and verify fresh evidence for the follow-up question. "
-                        "Previous question: " + previous[-3000:] +
-                        "\nFollow-up question: " + query.strip()
-                    )
-                if len(effective_query) > 10000:
-                    st.warning("Question and context exceed the limit. Shorten the question or disable follow-up mode.")
-                    st.stop()
-                response = api_post("/query", json={"query": effective_query, "reuse_recent": reuse_recent and not use_context})
-                if response.status_code == 200:
-                    payload = response.json()
-                    payload["_veritas_context_query"] = effective_query
-                    st.session_state.veritas_history = (st.session_state.veritas_history + [(query.strip(), payload)])[-10:]
-                    st.session_state.pop("veritas_selected", None)
-                    st.session_state.pop("veritas_show_details", None)
-                else:
-                    st.error("Groq quota reached. Please wait before retrying." if response.status_code == 429 else f"Query failed ({response.status_code}): {response.text}")
-            except requests.RequestException as error:
-                st.error(f"Request failed: {error}")
-        pending_question.empty()
-    history = st.session_state.veritas_history
-    if history:
-        with st.sidebar:
-            st.caption("Recent research · this session")
-            selected = st.selectbox("Choose a result", list(range(len(history)-1, -1, -1)), format_func=lambda i: history[i][0][:75], key="veritas_selected", label_visibility="collapsed")
-        question, result = history[selected]
-        with st.chat_message("user", avatar="👤"):
+    ident = st.session_state.chat_id
+    titles = dict(chats.list_chats())
+    st.title(titles.get(ident, "Research"))
+    with st.expander("Conversation settings"):
+        title = st.text_input("Chat title", value=titles.get(ident,"New chat"), key="title_"+ident)
+        if st.button("Rename chat"):
+            chats.rename(ident,title)
+            st.rerun()
+        confirm = st.checkbox("Confirm deletion of this chat history", key="delete_"+ident)
+        if st.button("Delete chat", disabled=not confirm):
+            chats.delete(ident)
+            remaining=chats.list_chats()
+            st.session_state.chat_id=remaining[0][0] if remaining else chats.create()
+            st.rerun()
+        st.caption("Deleting a chat does not delete its separately stored research index or documents.")
+    limit = st.slider("Recent turns", 10, 100, 30, step=10, key="limit_"+ident)
+    history = chats.history(ident,limit)
+    if not history:
+        st.markdown('<div class="veritas-welcome"><h1>Truth Before Answers.</h1><p>Research. Verify. Stay informed.</p></div>', unsafe_allow_html=True)
+    for turn, question, payload in history:
+        with st.chat_message("user"):
             st.write(question)
-        with st.chat_message("assistant", avatar="🛡️"):
-            context_query = result.get("_veritas_context_query", question)
-            if context_query != question:
-                with st.expander("Research context used"):
-                    st.write(context_query)
-            if st.button("Check for source changes", key="check_answer_sources"):
+        with st.chat_message("assistant"):
+            result = payload.get("result",{})
+            st.write(result.get("answer","No answer returned."))
+            st.caption("Evidence assessment: "+str(result.get("answer_status",result.get("decision","unknown"))).replace("_"," "))
+            if result.get("research_id"):
                 try:
-                    response = api_get("/monitoring/notifications?unread_only=false&limit=200")
-                    response.raise_for_status()
-                    answer_data = result.get("result", result)
-                    evidence = collect_unique_evidence(answer_data.get("verification", {}).get("assessments", []), answer_data.get("subqueries", []))
-                    urls = {evidence_key(e) for e in evidence if e.get("url")}
-                    matches = [n for n in response.json().get("notifications", []) if n.get("verified") and n.get("source_url") and evidence_key({"url": n["source_url"]}) in urls]
-                    if matches:
-                        st.warning("A supporting source has a recorded verified change. Recheck this answer before relying on it.")
-                    else:
-                        st.caption("No matching changes in the latest 200 notifications. This does not guarantee freshness.")
+                    response=api_get("/research/status/"+result["research_id"],timeout=3)
+                    if response.ok and response.json().get("stale"):
+                        st.warning("Supporting evidence may have changed. Reverify before relying on this answer.")
                 except requests.RequestException:
-                    st.warning("Could not check source changes.")
-            indexed = result.get("result", {})
-            if indexed.get("cached"):
-                st.info("Reused recent research; no fresh verification was performed.")
-            if indexed.get("research_id"):
-                try:
-                    state = api_get("/research/status/" + indexed["research_id"], timeout=3)
-                    state.raise_for_status()
-                    if state.json().get("stale"):
-                        st.warning("This answer may be outdated. Run fresh research before relying on it.")
-                except requests.RequestException:
-                    st.caption("Research freshness status unavailable.")
-            show_query_result(result)
-        st.download_button("Export result", json.dumps(result, indent=2, ensure_ascii=False), "veritas-result.json", "application/json")
-    else:
-        st.markdown('<div class="veritas-welcome"><h1>Knowledge you can trust.</h1><p>Research. Verify. Stay informed.</p></div>', unsafe_allow_html=True)
-        st.caption("Try a historical fact, a question about an uploaded document, or a current event.")
-    st.caption("Follow-up mode uses previous questions and answers as context, not as evidence. Every answer is independently verified.")
+                    st.caption("Freshness status unavailable.")
+            with st.expander("Research details"):
+                st.json(result)
+            st.download_button("Export research",json.dumps(payload,ensure_ascii=False,indent=2),file_name=f"research-{turn}.json",key=f"export_{turn}")
+    query=st.chat_input("Ask VERITAS…",max_chars=10000)
+    if query and query.strip():
+        with st.chat_message("user"):
+            st.write(query)
+        with st.spinner("Retrieving and verifying evidence…"):
+            try:
+                effective=chats.contextual_query(query.strip(),history)
+                response=api_post("/query",json={"query":effective,"reuse_recent":False})
+                if response.ok:
+                    payload=response.json()
+                    payload["_veritas_context_query"]=effective
+                    chats.append(ident,query.strip(),payload)
+                    st.rerun()
+                else:
+                    st.error("API quota reached. Try again later." if response.status_code==429 else "Research failed. Check backend logs.")
+            except requests.RequestException:
+                st.error("Backend unavailable. Your existing chat history is preserved.")
+    st.caption("Previous turns provide context, not verified evidence. Research may use external APIs.")
 
 elif page == "Knowledge Base":
 
