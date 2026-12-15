@@ -1,5 +1,6 @@
 
 from pathlib import Path
+import hashlib
 from typing import Any
 from uuid import uuid4
 
@@ -60,23 +61,33 @@ class DocumentProcessor:
     def process_file(
         self,
         file_path: str | Path,
+        original_name: str | None = None,
     ) -> dict[str, Any]:
         path = Path(file_path)
 
-        text = self.extract_text(path)
-        chunks = self.splitter.split_text(text)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.retriever._load_if_available()
+        for meta in self.retriever.vector_store.metadatas:
+            if meta.get("sha256") == digest:
+                return {"document_id": meta["document_id"], "file_name": meta["file_name"], "chunks_created": 0, "status": "duplicate"}
+        pages = [(i, p.extract_text() or "") for i,p in enumerate(PdfReader(str(path)).pages, 1)] if path.suffix.lower() == ".pdf" else [(None, self.extract_text(path))]
+        chunks = [(page, chunk) for page, text in pages for chunk in self.splitter.split_text(text)]
+        if not chunks:
+            raise ValueError("No readable text found in the document.")
 
         document_id = str(uuid4())
 
         documents = [
             {
                 "text": chunk,
+                "page": page,
+                "sha256": digest,
                 "document_id": document_id,
-                "file_name": path.name,
+                "file_name": original_name or path.name,
                 "file_type": path.suffix.lower(),
                 "chunk_index": index,
             }
-            for index, chunk in enumerate(chunks)
+            for index, (page, chunk) in enumerate(chunks)
         ]
 
         ids = self.retriever.add_documents(documents)
@@ -85,7 +96,7 @@ class DocumentProcessor:
 
         return {
             "document_id": document_id,
-            "file_name": path.name,
+            "file_name": original_name or path.name,
             "chunks_created": len(ids),
             "status": "indexed",
         }

@@ -12,30 +12,31 @@ st.set_page_config(
     page_title="VERITAS",
     page_icon="V",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
 # Lightweight, local styling: no external fonts or assets.
 st.markdown("""
 <style>
 .stApp {background:#ffffff; color:#202936;}
-.block-container {max-width: 1000px; padding-top: 4.5rem; padding-bottom: 5rem;}
-section[data-testid="stSidebar"] {background:#F4F7FB; border-right:1px solid #E0E7F0;}
-h1,h2,h3 {color:#142D50 !important; letter-spacing:-0.025em;}
-a {color:#2563EB !important;}
+.block-container {max-width: 1000px; padding-top: 2.5rem; padding-bottom: 5rem;}
+section[data-testid="stSidebar"] {background:#F5F5F7; border-right:1px solid #E0E7F0;}
+h1,h2,h3 {color:#242529 !important; letter-spacing:-0.025em;}
+a {color:#41434A !important;}
 div[data-testid="stMetric"] {border:1px solid #E0E7F0; border-radius:12px; padding:10px 14px; background:#F8FAFD;}
-div[data-testid="stMetricValue"] {color:#142D50; font-size:1.65rem;}
+div[data-testid="stMetricValue"] {color:#242529; font-size:1.65rem;}
 .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {border-radius:9px; font-weight:600; border-color:#DCE5F0;}
-button[kind="primary"] {background:#142D50 !important; color:white !important; border-color:#142D50 !important;}
+button[kind="primary"] {background:#242529 !important; color:white !important; border-color:#242529 !important;}
 button[kind="primary"] p {color:white !important;}
-[data-testid="stChatInput"] button {color:#142D50 !important;}
+[data-testid="stChatInput"] button {color:#242529 !important;}
 [data-testid="stChatMessage"] {padding:0.6rem 0.8rem; border-radius:12px;}
 [data-testid="stChatMessage"] p {line-height:1.6;}
 .veritas-brand {display:flex;align-items:center;gap:12px;margin-bottom:8px;}
-.veritas-brand strong {font-size:1.35rem;letter-spacing:.12em;color:#142D50;}
+.veritas-brand strong {font-size:1.35rem;letter-spacing:.12em;color:#242529;}
 .veritas-brand small {display:block;color:#64748B;font-size:.75rem;letter-spacing:0;}
 .veritas-status {font-size:.82rem;margin:8px 0;color:#166534;}
 .veritas-offline {color:#B45309;}
-.veritas-welcome {text-align:center;padding:2rem 0 1rem;color:#142D50;}
+.veritas-welcome {text-align:center;padding:2rem 0 1rem;color:#242529;}
 .veritas-welcome h1 {font-size:2rem;margin:0;}
 .veritas-welcome p {color:#64748B;margin-top:.6rem;}
 </style>
@@ -429,9 +430,9 @@ if "chat_id" not in st.session_state:
 with st.sidebar:
     st.markdown("""<div class="veritas-brand">
     <svg width="42" height="42" viewBox="0 0 48 48" aria-hidden="true">
-    <rect width="48" height="48" rx="11" fill="#142D50"/>
+    <rect width="48" height="48" rx="11" fill="#242529"/>
     <path d="M10 12 L24 37 L38 12 H30 L24 25 L18 12Z" fill="white"/>
-    <path d="M30 12 H38 L24 37 L24 25Z" fill="#60A5FA"/>
+    <path d="M30 12 H38 L24 37 L24 25Z" fill="#9299A5"/>
     </svg><div><strong>VERITAS</strong><small>Intelligence grounded in evidence.</small></div></div>""", unsafe_allow_html=True)
     if st.button("＋ New chat", type="primary", use_container_width=True):
         st.session_state.chat_id = chats.create()
@@ -480,10 +481,10 @@ if page == "Ask VERITAS":
             st.session_state.chat_id=remaining[0][0] if remaining else chats.create()
             st.rerun()
         st.caption("Deleting a chat does not delete its separately stored research index or documents.")
-    limit = st.slider("Recent turns", 10, 100, 30, step=10, key="limit_"+ident)
+        limit = st.slider("Recent turns", 10, 100, 30, step=10, key="limit_"+ident)
     history = chats.history(ident,limit)
     if not history:
-        st.markdown('<div class="veritas-welcome"><h1>Truth Before Answers.</h1><p>Research. Verify. Stay informed.</p></div>', unsafe_allow_html=True)
+        st.markdown('<div class="veritas-welcome"><h1>Knowledge, verified.</h1><p>Investigate. Understand. Stay informed.</p></div>', unsafe_allow_html=True)
     for turn, question, payload in history:
         with st.chat_message("user"):
             st.write(question)
@@ -498,9 +499,17 @@ if page == "Ask VERITAS":
                         st.warning("Supporting evidence may have changed. Reverify before relying on this answer.")
                 except requests.RequestException:
                     st.caption("Freshness status unavailable.")
-            with st.expander("Research details"):
-                st.json(result)
+            with st.expander("Evidence Lens"):
+                for assessment in result.get("verification", {}).get("assessments", []):
+                    for evidence in assessment.get("evidence", []):
+                        meta = evidence.get("metadata") or {}
+                        st.write(evidence.get("title") or meta.get("file_name") or evidence.get("source", "Evidence"))
+                        if meta.get("page"):
+                            st.caption(f"Page {meta['page']}")
+                        st.write(evidence.get("content", ""))
+                st.caption("Full technical data is available in the research export.")
             st.download_button("Export research",json.dumps(payload,ensure_ascii=False,indent=2),file_name=f"research-{turn}.json",key=f"export_{turn}")
+    mode = st.selectbox("Research sources", ["auto", "documents", "web", "memory"], format_func=lambda x: {"auto":"Automatic research","documents":"Documents only","web":"Live web only","memory":"Memory only"}[x], key="mode_"+ident)
     query=st.chat_input("Ask VERITAS…",max_chars=10000)
     if query and query.strip():
         with st.chat_message("user"):
@@ -508,7 +517,7 @@ if page == "Ask VERITAS":
         with st.spinner("Retrieving and verifying evidence…"):
             try:
                 effective=chats.contextual_query(query.strip(),history)
-                response=api_post("/query",json={"query":effective,"reuse_recent":False})
+                response=api_post("/query",json={"query":effective,"reuse_recent":False,"source_mode":mode})
                 if response.ok:
                     payload=response.json()
                     payload["_veritas_context_query"]=effective

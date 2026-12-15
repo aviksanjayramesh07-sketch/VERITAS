@@ -1,5 +1,6 @@
 
 from typing import Any
+from app.core.source_policy import sources
 
 from app.core.config import settings
 from app.core.planner import QueryPlan, query_planner
@@ -68,6 +69,7 @@ class RetrievalRouter:
             "title": (
                 item.get("title")
                 or metadata.get("title")
+                or metadata.get("file_name")
             ),
             "content": str(content),
             "url": (
@@ -155,7 +157,7 @@ class RetrievalRouter:
             evidence = []
             source_status = {}
 
-            for source in subquery.sources:
+            for source in sources(subquery.sources):
                 try:
                     if source == "memory":
                         results = self._retrieve_memory(query)

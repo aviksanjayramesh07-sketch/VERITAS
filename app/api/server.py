@@ -4,7 +4,8 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
-from typing import Any
+from typing import Any, Literal
+from app.core.source_policy import restrict
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field, field_validator
@@ -66,6 +67,8 @@ app = FastAPI(
 class QueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=10000)
     reuse_recent: bool = False
+    source_mode: Literal["auto", "documents", "web", "memory"] = "auto"
+    document_ids: list[str] = Field(default_factory=list, max_length=100)
 
     @field_validator("query")
     @classmethod
@@ -143,7 +146,7 @@ def process_query(request: QueryRequest):
         started_revision = None
         try:
             started_revision = research.revision()
-            if request.reuse_recent:
+            if request.reuse_recent and request.source_mode == "auto" and not request.document_ids:
                 cached = research.lookup(request.query)
         except Exception:
             logger.exception("Research index unavailable")
@@ -151,7 +154,8 @@ def process_query(request: QueryRequest):
             ident, result = cached
             research.event("cache_hits")
         else:
-            result = execute_query(request.query)
+            with restrict(request.source_mode, request.document_ids):
+                result = execute_query(request.query)
             ident = None
             if isinstance(result, dict) and started_revision is not None and result.get("answer"):
                 try:
@@ -252,9 +256,12 @@ async def upload_document(file: UploadFile = File(...)):
         from app.retrieval.document_processor import DocumentProcessor
 
         processor = DocumentProcessor()
-        result = processor.process_file(stored_path)
+        result = processor.process_file(stored_path, original_name=Path(filename).name)
 
-        research.invalidate()
+        if result.get("status") == "duplicate":
+            stored_path.unlink(missing_ok=True)
+        else:
+            research.invalidate()
         return {
             "message": "Document uploaded and indexed successfully.",
             **result,

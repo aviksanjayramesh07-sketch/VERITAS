@@ -1,5 +1,7 @@
 
 from pathlib import Path
+import re
+from app.core.source_policy import eligible
 from typing import Any
 
 from app.core.embeddings import embedding_service
@@ -84,16 +86,25 @@ class DocumentRetriever:
 
         self._load_if_available()
 
-        query_vector = embedding_service.embed_query(query)
-
-        return self.vector_store.search(
-            query_vector,
-            top_k=(
-                settings.DOCUMENT_TOP_K
-                if top_k is None
-                else top_k
-            ),
-        )
+        store = self.vector_store
+        limit = settings.DOCUMENT_TOP_K if top_k is None else top_k
+        candidates = [{"id": i, "metadata": m} for i,m in zip(store.ids,store.metadatas) if eligible(m)]
+        if not candidates:
+            return []
+        words = set(re.findall(r"\w+", query.casefold()))
+        lexical = sorted(candidates, key=lambda x: len(words & set(re.findall(r"\w+", x["metadata"].get("text", "").casefold()))), reverse=True)
+        lexical = [x for x in lexical if words & set(re.findall(r"\w+", x["metadata"].get("text", "").casefold()))]
+        try:
+            semantic = [x for x in store.search(embedding_service.embed_query(query), top_k=len(store)) if eligible(x["metadata"])]
+        except Exception:
+            semantic = []
+        scores, rows = {}, {}
+        for ranking in (semantic, lexical):
+            for rank, row in enumerate(ranking):
+                ident = row["id"]
+                rows[ident] = row
+                scores[ident] = scores.get(ident, 0) + 1/(60+rank+1)
+        return [dict(rows[i], score=scores[i]) for i in sorted(scores, key=scores.get, reverse=True)[:limit]]
 
     def save(self, path: str | Path | None = None):
         target = Path(path) if path is not None else self.index_path
