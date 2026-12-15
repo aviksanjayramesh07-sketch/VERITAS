@@ -1,5 +1,6 @@
 
 import logging
+from threading import Lock
 from typing import Any
 
 from app.core.config import settings
@@ -14,7 +15,9 @@ from app.monitoring.scheduler import (
 logger = logging.getLogger(__name__)
 
 
-def process_source(source_id: int) -> dict[str, Any]:
+_monitor_lock = Lock()
+
+def _process_source(source_id: int) -> dict[str, Any]:
     result = check_source(source_id)
 
     if result["status"] != "change_detected":
@@ -67,11 +70,11 @@ def process_source(source_id: int) -> dict[str, Any]:
             previous_facts=assessment.get("previous_facts", []),
             updated_facts=assessment.get("updated_facts", []),
             confidence=assessment.get("confidence"),
+            advance_snapshot=True,
         )
 
-        change_store.update_source_snapshot(
-            source_id, new_content
-        )
+        if not notification_id:
+            return {"status": "unchanged", "source_id": source_id}
 
         return {
             "status": "verified_change",
@@ -91,6 +94,16 @@ def process_source(source_id: int) -> dict[str, Any]:
             "status": "processing_error",
             "source_id": source_id,
         }
+
+
+def process_source(source_id: int) -> dict[str, Any]:
+    if not _monitor_lock.acquire(blocking=False):
+        return {"status": "busy", "source_id": source_id}
+    try:
+        change_store.mark_source_checked(source_id)
+        return _process_source(source_id)
+    finally:
+        _monitor_lock.release()
 
 
 def monitor_all_sources() -> list[dict[str, Any]]:
@@ -113,11 +126,44 @@ def monitor_all_sources() -> list[dict[str, Any]]:
     return results
 
 
+def monitor_due_sources() -> list[dict[str, Any]]:
+    """Check only sources whose configured interval has elapsed."""
+    from datetime import datetime, timezone, timedelta
+
+    results = []
+    now = datetime.now(timezone.utc)
+
+    for source in change_store.list_sources(active_only=True):
+        try:
+            last_checked = source.get("last_checked_at")
+            interval = timedelta(
+                minutes=source["check_interval_minutes"]
+            )
+
+            if last_checked:
+                last = datetime.fromisoformat(last_checked)
+                if last.tzinfo is None:
+                    last = last.replace(tzinfo=timezone.utc)
+
+                if now - last < interval:
+                    continue
+
+            results.append(process_source(source["id"]))
+
+        except Exception:
+            logger.exception(
+                "Scheduled monitoring failed for source %s",
+                source["id"],
+            )
+
+    return results
+
+
 def start_monitoring() -> None:
     start_scheduler()
 
     add_interval_job(
         job_id="veritas_proactive_monitoring",
-        function=monitor_all_sources,
-        minutes=settings.MONITORING_INTERVAL_MINUTES,
+        function=monitor_due_sources,
+        minutes=1,
     )

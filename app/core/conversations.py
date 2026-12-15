@@ -37,10 +37,15 @@ def history(ident, limit=30):
         rows=c.execute('SELECT id,question,payload FROM turns WHERE chat_id=? ORDER BY id DESC LIMIT ?', (ident,limit)).fetchall()
     return [(i,q,json.loads(p)) for i,q,p in reversed(rows)]
 
+def short_title(question):
+    words = question.split()
+    title = " ".join(words[:8])
+    return title[:60].rstrip() + ("…" if len(words)>8 or len(title)>60 else "")
+
 def append(ident, question, payload):
     with connection() as c:
         c.execute('INSERT INTO turns(chat_id,question,payload) VALUES(?,?,?)',(ident,question,json.dumps(payload,ensure_ascii=False)))
-        c.execute("UPDATE chats SET updated=?,title=CASE WHEN title='New chat' THEN ? ELSE title END WHERE id=?",(time.time(),question[:65],ident))
+        c.execute("UPDATE chats SET updated=?,title=CASE WHEN title='New chat' THEN ? ELSE title END WHERE id=?",(time.time(),short_title(question),ident))
 
 def rename(ident,title):
     with connection() as c:
@@ -55,3 +60,18 @@ def contextual_query(question, turns):
     previous='\n'.join(q+'\nPrior answer: '+str(p.get('result',{}).get('answer',''))[:600] for _,q,p in turns[-3:])
     prefix='Resolve references using prior conversation as context only, never as evidence. Retrieve and verify evidence for the current question.\n'+previous[-2500:]+'\nCurrent question: '
     return prefix+question if len(prefix)+len(question)<=10000 else question
+
+def research_settings(ident):
+    with connection() as c:
+        c.execute('CREATE TABLE IF NOT EXISTS chat_settings(chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, payload TEXT NOT NULL)')
+        row = c.execute('SELECT payload FROM chat_settings WHERE chat_id=?',(ident,)).fetchone()
+        if row:
+            return json.loads(row[0])
+        row = c.execute('SELECT payload FROM turns WHERE chat_id=? ORDER BY id DESC LIMIT 1',(ident,)).fetchone()
+        last = json.loads(row[0]) if row else {}
+        return {'mode':last.get('_source_mode','auto'),'documents':last.get('_document_ids',[])}
+
+def save_research_settings(ident, mode, documents):
+    with connection() as c:
+        c.execute('CREATE TABLE IF NOT EXISTS chat_settings(chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, payload TEXT NOT NULL)')
+        c.execute('INSERT OR REPLACE INTO chat_settings VALUES(?,?)',(ident,json.dumps({'mode':mode,'documents':documents})))

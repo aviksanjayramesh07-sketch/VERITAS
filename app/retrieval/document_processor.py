@@ -9,6 +9,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
 from app.retrieval.document_retriever import DocumentRetriever
+from app.core.document_catalog import retired
 
 
 class DocumentProcessor:
@@ -67,8 +68,9 @@ class DocumentProcessor:
 
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         self.retriever._load_if_available()
+        inactive = retired()
         for meta in self.retriever.vector_store.metadatas:
-            if meta.get("sha256") == digest:
+            if meta.get("sha256") == digest and meta.get("document_id") not in inactive:
                 return {"document_id": meta["document_id"], "file_name": meta["file_name"], "chunks_created": 0, "status": "duplicate"}
         pages = [(i, p.extract_text() or "") for i,p in enumerate(PdfReader(str(path)).pages, 1)] if path.suffix.lower() == ".pdf" else [(None, self.extract_text(path))]
         chunks = [(page, chunk) for page, text in pages for chunk in self.splitter.split_text(text)]

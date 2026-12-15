@@ -124,6 +124,9 @@ def create_source(
     initialize_database()
 
     with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM monitored_sources WHERE url=? AND is_active=1",(url,)).fetchone():
+            raise ValueError("This website is already actively monitored.")
         cursor = connection.execute(
             """
             INSERT INTO monitored_sources (
@@ -198,10 +201,16 @@ def record_notification(
     previous_facts: list[str] | None = None,
     updated_facts: list[str] | None = None,
     confidence: float | None = None,
+    advance_snapshot: bool = False,
 ) -> int:
     initialize_database()
 
     with get_connection() as connection:
+        if advance_snapshot:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute("SELECT baseline_content FROM monitored_sources WHERE id=?", (source_id,)).fetchone()
+            if current is None or current["baseline_content"] != old_content:
+                return 0
         cursor = connection.execute(
             """
             INSERT INTO change_notifications (
@@ -230,6 +239,8 @@ def record_notification(
             ),
         )
 
+        if advance_snapshot:
+            connection.execute("UPDATE monitored_sources SET baseline_content=?, last_checked_at=? WHERE id=?", (new_content.strip(), _now(), source_id))
         return int(cursor.lastrowid)
 
 
@@ -312,3 +323,18 @@ def delete_source(source_id: int) -> None:
 
 
 initialize_database()
+
+
+def mark_source_checked(source_id: int) -> None:
+    """Record a monitoring attempt without modifying the baseline."""
+    initialize_database()
+
+    with get_connection() as connection:
+        connection.execute(
+            """
+            UPDATE monitored_sources
+            SET last_checked_at = ?
+            WHERE id = ?
+            """,
+            (_now(), source_id),
+        )

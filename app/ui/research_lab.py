@@ -17,6 +17,15 @@ def graph_source(detail):
             urls[url] = 'u'+str(len(urls))
             lines.append(urls[url]+' [label='+json.dumps(url[:150],ensure_ascii=False)+'];')
         lines.append(claims[claim]+' -> '+urls[url]+';')
+    for i, assessment in enumerate(detail.get('assessments', [])[:20]):
+        aid='s'+str(i)
+        lines.extend([aid+' [label='+json.dumps('Assessment '+str(i+1))+'];','a -> '+aid+';'])
+        ids=set(assessment.get('supporting_evidence_ids', []))
+        for j,e in enumerate(assessment.get('evidence', [])[:20]):
+            if e.get('evidence_id') not in ids: continue
+            eid=aid+'e'+str(j)
+            label=str(e.get('title') or e.get('url') or e.get('source') or 'Evidence')[:150]
+            lines.extend([eid+' [label='+json.dumps(label)+'];',aid+' -> '+eid+';'])
     return '\n'.join(lines+['}'])
 
 
@@ -54,15 +63,18 @@ def render(st, get, post):
         choices = {a['id']:a for a in answers}
         ident = st.selectbox('Stored research', list(choices), format_func=lambda i: ('STALE | ' if choices[i]['stale'] else '')+choices[i]['query'][:120]+' | '+datetime.fromtimestamp(choices[i]['created'],timezone.utc).strftime('%d %b %H:%M UTC'))
         response = get('/research/answers/'+ident); response.raise_for_status(); detail=response.json()
-        st.write(detail['answer'])
+        with st.expander('Stored answer'):
+            st.write(detail['answer'])
         if detail['stale']: st.warning('Potentially outdated: fresh verification recommended.')
         st.graphviz_chart(graph_source(detail))
-        st.caption('Stored web-source dependencies; older or fallback links may be assessment-level. Graph limited to 60 edges.')
-        st.dataframe(detail['dependencies'],use_container_width=True)
+        st.caption('Stored web links and assessment-level supporting evidence. Associations do not establish independent factual accuracy.')
+        if detail['dependencies']: st.dataframe(detail['dependencies'],use_container_width=True)
+        if not detail['dependencies'] and not detail.get('assessments'): st.info('No stored evidence associations for this historical answer.')
         confirm = st.checkbox('Allow a fresh API request (uses quota)',key='confirm_'+ident)
-        if st.button('Reverify answer',disabled=not confirm):
+        if not detail.get('source_mode'): st.caption('Original source settings unavailable; reverify from the original conversation instead.')
+        if st.button('Reverify answer',disabled=not confirm or not detail.get("source_mode")):
             with st.spinner('Researching again…'):
-                response=post('/query',json={'query':detail['query'],'reuse_recent':False})
+                response=post('/query',json={'query':detail['query'],'reuse_recent':False,'source_mode':detail['source_mode'],'document_ids':detail.get('document_ids',[])})
                 if response.status_code==429: st.warning('Quota reached. Try after reset.'); return
                 response.raise_for_status()
                 result=response.json()['result']

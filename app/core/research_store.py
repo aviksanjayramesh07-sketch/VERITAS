@@ -120,4 +120,4 @@ def answer_detail(ident):
         if not row: return None
         edges = c.execute('SELECT claim,url FROM dependencies WHERE answer_id=? ORDER BY claim,url',(ident,)).fetchall()
     payload = json.loads(row[1])
-    return dict(id=ident,query=row[0],answer=payload.get('answer'),created=row[2],stale=bool(row[3]),dependencies=[dict(claim=a,url=b) for a,b in edges])
+    return dict(id=ident,query=row[0],answer=payload.get('answer'),created=row[2],stale=bool(row[3]),dependencies=[dict(claim=a,url=b) for a,b in edges], assessments=(payload.get('verification') or {}).get('assessments', []), source_mode=payload.get('_source_mode'), document_ids=payload.get('_document_ids', []), answer_status=payload.get('answer_status'))

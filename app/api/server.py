@@ -55,7 +55,7 @@ app = FastAPI(
         "Agentic Retrieval-Augmented Generation over "
         "Live Data and Episodic Memory with Proactive Change Monitoring."
     ),
-    version="1.2.0",
+    version="4.0.0",
     lifespan=lifespan,
 )
 
@@ -80,6 +80,7 @@ class QueryRequest(BaseModel):
 
 
 class MemoryCreateRequest(BaseModel):
+    supersedes_id: str | None = None
     content: str = Field(min_length=1, max_length=10000)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -95,10 +96,10 @@ class MemoryCreateRequest(BaseModel):
 class MonitorSourceRequest(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     url: str = Field(min_length=1, max_length=2000)
-    baseline_content: str = Field(min_length=1, max_length=50000)
+    baseline_content: str = Field(default="", max_length=50000)
     check_interval_minutes: int = Field(default=60, ge=5, le=10080)
 
-    @field_validator("title", "url", "baseline_content")
+    @field_validator("title", "url")
     @classmethod
     def validate_text(cls, value: str) -> str:
         value = value.strip()
@@ -133,8 +134,15 @@ def health_check():
     return HealthResponse(
         status="healthy",
         service="VERITAS",
-        version="1.2.0",
+        version="4.0.0",
     )
+
+
+@app.get("/monitoring/status", tags=["Proactive Monitoring"])
+def monitoring_status():
+    from app.monitoring.scheduler import get_scheduler, list_jobs
+    scheduler = get_scheduler()
+    return {"running": scheduler.running, "jobs": list_jobs() if get_scheduler().running else []}
 
 
 @app.post("/query", response_model=QueryResponse, tags=["Agent"])
@@ -159,7 +167,7 @@ def process_query(request: QueryRequest):
             ident = None
             if isinstance(result, dict) and started_revision is not None and result.get("answer"):
                 try:
-                    ident = research.record(request.query, result, started_revision)
+                    ident = research.record(request.query, dict(result, _source_mode=request.source_mode, _document_ids=request.document_ids), started_revision)
                 except Exception:
                     logger.exception("Could not index research")
         if isinstance(result, dict) and ident:
@@ -183,6 +191,7 @@ def process_query(request: QueryRequest):
                 status="success",
                 decision=decision,
                 duration_seconds=duration,
+                details={"answer_status":result.get("answer_status"),"evidence_count":result.get("total_evidence")},
             )
         except Exception:
             logger.exception("Could not record successful query activity.")
@@ -316,6 +325,7 @@ def create_memory(request: MemoryCreateRequest):
         result = memory.add_memory(
             content=request.content,
             metadata=request.metadata,
+            supersedes_id=request.supersedes_id,
         )
         research.invalidate()
         return result
@@ -395,10 +405,21 @@ def add_monitored_source(request: MonitorSourceRequest):
     from app.monitoring.change_store import create_source
 
     try:
+        baseline = request.baseline_content.strip()
+        if not baseline:
+            from urllib.parse import urlparse
+            from app.monitoring.change_detector import fetch_page
+            parsed = urlparse(request.url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("A valid HTTP or HTTPS URL is required.")
+            try:
+                baseline = fetch_page(request.url)
+            except Exception as error:
+                raise ValueError("Automatic baseline capture failed. Check the URL or supply baseline text manually.") from error
         source_id = create_source(
             title=request.title,
             url=request.url,
-            baseline_content=request.baseline_content,
+            baseline_content=baseline,
             check_interval_minutes=request.check_interval_minutes,
         )
 
@@ -601,4 +622,66 @@ def research_answer_detail(ident: str):
     result = research.answer_detail(ident)
     if result is None:
         raise HTTPException(status_code=404, detail='Research answer not found')
+    return result
+
+
+@app.get("/documents", tags=["Documents"])
+def document_inventory():
+    from app.retrieval.document_retriever import DocumentRetriever
+    from app.core.document_catalog import inventory
+    return {"documents": inventory(DocumentRetriever().vector_store.metadatas)}
+
+class DocumentRetirement(BaseModel):
+    replacement: str | None = None
+
+@app.post("/documents/{ident}/retire", tags=["Documents"])
+def retire_document(ident: str, request: DocumentRetirement):
+    from app.core.document_catalog import retire
+    rows = {r['id']:r for r in document_inventory()['documents']}
+    if ident not in rows or not rows[ident]['active']:
+        raise HTTPException(404, 'Active document not found')
+    replacement = request.replacement
+    if replacement and (replacement == ident or replacement not in rows or not rows[replacement]['active']):
+        raise HTTPException(400, 'Invalid replacement')
+    retire(ident, replacement)
+    research.invalidate()
+    return {'status':'retired','replacement':replacement}
+
+
+class DocumentName(BaseModel):
+    name: str = Field(min_length=1,max_length=250)
+
+@app.patch('/documents/{ident}')
+def rename_document(ident: str, request: DocumentName):
+    from app.core.document_catalog import rename
+    if ident not in {d['id'] for d in document_inventory()['documents']}: raise HTTPException(404,'Document not found')
+    try: rename(ident,request.name)
+    except ValueError as exc: raise HTTPException(400,str(exc)) from exc
+    return {'status':'renamed'}
+
+class SourceState(BaseModel):
+    is_active: bool
+
+@app.patch('/monitoring/sources/{source_id}')
+def set_source_state(source_id: int, request: SourceState):
+    from app.monitoring.change_store import get_connection, initialize_database
+    initialize_database()
+    with get_connection() as c:
+        cur=c.execute('UPDATE monitored_sources SET is_active=? WHERE id=?',(int(request.is_active),source_id))
+        if not cur.rowcount: raise HTTPException(404,'Source not found')
+    return {'status':'updated'}
+
+@app.get('/health/local')
+def local_health():
+    import sqlite3
+    from app.monitoring.scheduler import get_scheduler
+    from app.core.config import settings
+    result={'Backend':'Online','Scheduler':'Running' if get_scheduler().running else 'Stopped'}
+    try:
+        with sqlite3.connect(':memory:') as c: c.execute('SELECT 1').fetchone()
+        result['SQLite engine']='Available (in-memory check)'
+    except sqlite3.Error: result['SQLite engine']='Error'
+    for name,key in [('Groq','GROQ_API_KEY'),('Gemini','GOOGLE_API_KEY'),('Tavily','TAVILY_API_KEY')]:
+        result[name]='Configured; connectivity not checked' if getattr(settings,key,'') else 'Not configured'
+    result['Vector backend']=settings.VECTOR_BACKEND+' (configured)'
     return result

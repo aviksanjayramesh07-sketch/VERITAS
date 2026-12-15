@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 from app.core.source_policy import eligible
+from app.core.document_catalog import retired
 from typing import Any
 
 from app.core.embeddings import embedding_service
@@ -88,14 +89,17 @@ class DocumentRetriever:
 
         store = self.vector_store
         limit = settings.DOCUMENT_TOP_K if top_k is None else top_k
-        candidates = [{"id": i, "metadata": m} for i,m in zip(store.ids,store.metadatas) if eligible(m)]
+        inactive = retired()
+        allowed = lambda m: eligible(m) and m.get("document_id") not in inactive
+        candidates = [{"id": i, "metadata": m} for i,m in zip(store.ids,store.metadatas) if allowed(m)]
         if not candidates:
             return []
-        words = set(re.findall(r"\w+", query.casefold()))
+        stop = {"the", "a", "an", "is", "are", "of", "for", "to", "in", "and", "what", "which", "who", "when", "how", "on", "with", "it", "its", "was", "were", "be", "as", "by", "from", "according", "exclusively", "uploaded", "document", "pdf"}
+        words = set(re.findall(r"\w+", query.casefold())) - stop
         lexical = sorted(candidates, key=lambda x: len(words & set(re.findall(r"\w+", x["metadata"].get("text", "").casefold()))), reverse=True)
         lexical = [x for x in lexical if words & set(re.findall(r"\w+", x["metadata"].get("text", "").casefold()))]
         try:
-            semantic = [x for x in store.search(embedding_service.embed_query(query), top_k=len(store)) if eligible(x["metadata"])]
+            semantic = [x for x in store.search(embedding_service.embed_query(query), top_k=len(store)) if allowed(x["metadata"])]
         except Exception:
             semantic = []
         scores, rows = {}, {}

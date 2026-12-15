@@ -11,6 +11,16 @@ from app.api import server
 
 client = TestClient(server.app)
 
+import pytest
+
+@pytest.fixture(autouse=True)
+def isolate_api_activity(tmp_path, monkeypatch):
+    from app.core.config import settings
+    from app.core import research_store
+    monkeypatch.setattr(settings, 'DATA_DIR', tmp_path)
+    monkeypatch.setattr(research_store, 'DB', tmp_path/'research.db')
+
+
 
 def test_health_endpoint():
     response = client.get("/health")
