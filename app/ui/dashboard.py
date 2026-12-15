@@ -39,6 +39,17 @@ button[kind="primary"] p {color:white !important;}
 .veritas-welcome {text-align:center;padding:2rem 0 1rem;color:#242529;}
 .veritas-welcome h1 {font-size:2rem;margin:0;}
 .veritas-welcome p {color:#64748B;margin-top:.6rem;}
+
+[data-testid="stToolbar"] {visibility:hidden;}
+.block-container {max-width:1400px;padding-top:1.5rem;padding-bottom:2rem;}
+section[data-testid="stSidebar"] {background:#242529;color:#E5E7EB;}
+section[data-testid="stSidebar"] .veritas-brand strong, section[data-testid="stSidebar"] .veritas-brand small, section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {color:#D5D8DF !important;}
+section[data-testid="stSidebar"] button {background:#34363C;color:#F5F5F7;border-color:#50535B;}
+section[data-testid="stSidebar"] button[kind="primary"] {background:#525762 !important;border-color:#9299A5 !important;}
+section[data-testid="stSidebar"] button p {color:#F5F5F7 !important;}
+.veritas-welcome {text-align:left;padding:1rem 0 .5rem;}
+[data-testid="stChatInput"] textarea {min-height:44px !important;max-height:120px !important;}
+[data-testid="stChatInput"] {min-height:0 !important;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -468,7 +479,24 @@ if page != "Ask VERITAS":
 if page == "Ask VERITAS":
     ident = st.session_state.chat_id
     titles = dict(chats.list_chats())
-    st.title(titles.get(ident, "Research"))
+    header, alerts = st.columns([4,1])
+    with header:
+        st.caption("INTELLIGENCE WORKSPACE / " + titles.get(ident, "Research"))
+    notifications = []
+    try:
+        r = api_get("/monitoring/notifications", timeout=3)
+        if r.ok: notifications = r.json().get("notifications", [])
+    except requests.RequestException:
+        pass
+    with alerts:
+        with st.expander(f"Updates ({sum(not n.get('is_read') for n in notifications)})"):
+            for n in notifications:
+                st.write(n.get("source_title", "Source update"))
+                st.write(n.get("summary", ""))
+                if not n.get("is_read") and st.button("Mark read", key=f"notice_{n['id']}"):
+                    r = api_patch(f"/monitoring/notifications/{n['id']}/read")
+                    if r.ok: st.rerun()
+            if not notifications: st.caption("No updates available.")
     with st.expander("Conversation settings"):
         title = st.text_input("Chat title", value=titles.get(ident,"New chat"), key="title_"+ident)
         if st.button("Rename chat"):
@@ -485,32 +513,62 @@ if page == "Ask VERITAS":
     history = chats.history(ident,limit)
     if not history:
         st.markdown('<div class="veritas-welcome"><h1>Knowledge, verified.</h1><p>Investigate. Understand. Stay informed.</p></div>', unsafe_allow_html=True)
-    for turn, question, payload in history:
-        with st.chat_message("user"):
-            st.write(question)
-        with st.chat_message("assistant"):
-            result = payload.get("result",{})
-            st.write(result.get("answer","No answer returned."))
-            st.caption("Evidence assessment: "+str(result.get("answer_status",result.get("decision","unknown"))).replace("_"," "))
-            if result.get("research_id"):
+    mode_key = "mode_"+ident
+    if not history:
+        shortcuts = st.columns(4)
+        for col, label, value in zip(shortcuts, ["Explore documents", "Investigate live data", "Verify a claim", "Recall knowledge"], ["documents", "web", "auto", "memory"]):
+            if col.button(label, use_container_width=True):
+                st.session_state[mode_key] = value
+    lens = st.checkbox("Show Evidence Lens", value=True, key="lens_"+ident)
+    main, side = st.columns([3,2]) if lens else (st.container(), None)
+    with main:
+        for turn, question, payload in history:
+            result = payload.get("result", {})
+            with st.container():
+                st.markdown("**Research question**")
+                st.write(question)
+                st.markdown("**VERITAS · Research result**")
+                st.write(result.get("answer", "No answer returned."))
+                st.caption("Evidence assessment: " + str(result.get("answer_status", result.get("decision", "unknown"))).replace("_", " "))
+                if result.get("research_id"):
+                    try:
+                        response = api_get("/research/status/"+result["research_id"], timeout=3)
+                        if response.ok and response.json().get("stale"):
+                            st.warning("Supporting evidence may have changed. Reverify before relying on this answer.")
+                    except requests.RequestException:
+                        st.caption("Freshness status unavailable.")
+                st.download_button("Export research", json.dumps(payload, ensure_ascii=False, indent=2), file_name=f"research-{turn}.json", key=f"export_{turn}")
+                st.divider()
+        mode = st.selectbox("Research sources", ["auto", "documents", "web", "memory"], format_func=lambda x: {"auto":"Automatic research","documents":"Documents only","web":"Live web only","memory":"Memory only"}[x], key=mode_key)
+        with st.expander("Attach and index document"):
+            attachment = st.file_uploader("Document", type=["pdf", "docx", "txt"], key="attach_"+ident)
+            if st.button("Index attachment", disabled=attachment is None):
                 try:
-                    response=api_get("/research/status/"+result["research_id"],timeout=3)
-                    if response.ok and response.json().get("stale"):
-                        st.warning("Supporting evidence may have changed. Reverify before relying on this answer.")
-                except requests.RequestException:
-                    st.caption("Freshness status unavailable.")
-            with st.expander("Evidence Lens"):
-                for assessment in result.get("verification", {}).get("assessments", []):
-                    for evidence in assessment.get("evidence", []):
-                        meta = evidence.get("metadata") or {}
-                        st.write(evidence.get("title") or meta.get("file_name") or evidence.get("source", "Evidence"))
-                        if meta.get("page"):
-                            st.caption(f"Page {meta['page']}")
-                        st.write(evidence.get("content", ""))
-                st.caption("Full technical data is available in the research export.")
-            st.download_button("Export research",json.dumps(payload,ensure_ascii=False,indent=2),file_name=f"research-{turn}.json",key=f"export_{turn}")
-    mode = st.selectbox("Research sources", ["auto", "documents", "web", "memory"], format_func=lambda x: {"auto":"Automatic research","documents":"Documents only","web":"Live web only","memory":"Memory only"}[x], key="mode_"+ident)
-    query=st.chat_input("Ask VERITAS…",max_chars=10000)
+                    r = api_post("/documents/upload", timeout=300, files={"file": (attachment.name, attachment.getvalue(), attachment.type or "application/octet-stream")})
+                    if r.ok: st.success("Document indexed. Documents-only mode searches the knowledge base, not just this attachment.")
+                    else: st.error("Indexing failed.")
+                except requests.RequestException: st.error("Backend unavailable.")
+        with st.form("research_input_"+ident, clear_on_submit=False):
+            query = st.text_area("Research question", placeholder="What would you like to investigate?", height=90, max_chars=10000, label_visibility="collapsed")
+            submitted = st.form_submit_button("Investigate", type="primary")
+        if not submitted: query = None
+    if side is not None:
+        with side:
+            st.subheader("Evidence Lens")
+            if not history: st.caption("Evidence will appear after your first investigation.")
+            else:
+                selected = st.selectbox("Inspect research", list(reversed(range(len(history)))), format_func=lambda i: history[i][1][:70], key="inspect_"+ident)
+                result = history[selected][2].get("result", {})
+                verification = result.get("verification") or {}
+                assessments = verification.get("assessments", [])
+                evidence = collect_unique_evidence(assessments, result.get("subqueries", []))
+                st.caption(f"{len(evidence)} distinct evidence items")
+                for i, item in enumerate(evidence, 1):
+                    show_evidence(item, i)
+                urls = {evidence_key(e) for e in evidence if e.get("url")}
+                for n in notifications:
+                    if evidence_key({"url":n.get("source_url")}) in urls and n.get("source_url"):
+                        st.warning(n.get("summary", "Source changed"))
     if query and query.strip():
         with st.chat_message("user"):
             st.write(query)
