@@ -92,10 +92,17 @@ class QueryPlanner:
             except Exception as error:
                 status_code = getattr(error, "status_code", None)
 
-                if (
-                    status_code not in self.TRANSIENT_STATUS_CODES
-                    or attempt == self.MAX_ATTEMPTS - 1
-                ):
+                json_failure = (
+                    status_code == 400
+                    and "json_validate_failed" in str(error)
+                )
+
+                retryable = (
+                    status_code in self.TRANSIENT_STATUS_CODES
+                    or json_failure
+                )
+
+                if not retryable or attempt == self.MAX_ATTEMPTS - 1:
                     raise
 
                 delay = self.RETRY_DELAYS[attempt]
